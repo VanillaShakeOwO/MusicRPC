@@ -135,4 +135,12 @@ enum SpotifySource {
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
               j["is_playing"] as? Bool == true,
               j["currently_playing_type"] as? String == "track",
-              let item = j
+              let item = j["item"] as? [String: Any] else { return nil }
+        let artists = (item["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: ", ") ?? ""
+        let album = item["album"] as? [String: Any]
+        let img = (album?["images"] as? [[String: Any]])?.first?["url"] as? String
+        return Track(title: item["name"] as? String ?? "", artist: artists, album: album?["name"] as? String ?? "",
+                     durationMs: item["duration_ms"] as? Int ?? 0, positionMs: j["progress_ms"] as? Int ?? 0,
+                     artworkURL: img.flatMap(URL.init), animatedArtworkURL: nil, source: .spotify)
+    }
+}
