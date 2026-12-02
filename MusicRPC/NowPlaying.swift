@@ -29,9 +29,9 @@ enum AppleMusicSource {
     
     private static func clean(_ text: String) -> String {
         let patterns = [
-            "\\s*\\((?:feat|ft|with)\\.[^)]*\\)",
-            "\\s*\\[(?:feat|ft|with|Explicit|Deluxe)[^\\]]*\\]",
-            "\\s*-\\s*(?:Single|EP|Deluxe).*$"
+            "\\s*\\((?:feat|ft|with|prod)\\.[^)]*\\)",
+            "\\s*\\[(?:feat|ft|with|Explicit|Deluxe|Remix)[^\\]]*\\]",
+            "\\s*-\\s*(?:Single|EP|Deluxe|Remix|Live).*$"
         ]
         var result = text
         for pattern in patterns {
@@ -48,12 +48,20 @@ enum AppleMusicSource {
         
         if let cached = cache[key] { return (cached, nil) }
         
-        if let url = await searchITunes(term: "\(cleanTitle) \(primaryArtist)", entity: "song", matchArtist: primaryArtist) {
+        // Tier 1: Search by exact Song + Artist and validate name matches
+        if let url = await searchITunesWithValidation(term: "\(cleanTitle) \(primaryArtist)", targetTitle: cleanTitle, targetArtist: primaryArtist, entity: "song") {
             cache[key] = url
             return (url, nil)
         }
         
-        if !cleanAlbum.isEmpty, let url = await searchITunes(term: "\(cleanAlbum) \(primaryArtist)", entity: "album", matchArtist: primaryArtist) {
+        // Tier 2: Search by Album + Artist if song search fails
+        if !cleanAlbum.isEmpty, let url = await searchITunesWithValidation(term: "\(cleanAlbum) \(primaryArtist)", targetTitle: cleanAlbum, targetArtist: primaryArtist, entity: "album") {
+            cache[key] = url
+            return (url, nil)
+        }
+        
+        // Tier 3: Loose fallback search
+        if let url = await searchITunesLoose(term: "\(cleanTitle) \(primaryArtist)") {
             cache[key] = url
             return (url, nil)
         }
@@ -61,12 +69,12 @@ enum AppleMusicSource {
         return (nil, nil)
     }
     
-    private static func searchITunes(term: String, entity: String, matchArtist: String) async -> URL? {
+    private static func searchITunesWithValidation(term: String, targetTitle: String, targetArtist: String, entity: String) async -> URL? {
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         c.queryItems = [
             .init(name: "term", value: term),
             .init(name: "entity", value: entity),
-            .init(name: "limit", value: "5")
+            .init(name: "limit", value: "10")
         ]
         guard let url = c.url,
               let (data, _) = try? await URLSession.shared.data(from: url),
@@ -75,11 +83,45 @@ enum AppleMusicSource {
             return nil
         }
         
-        let best = results.first {
-            ($0["artistName"] as? String)?.localizedCaseInsensitiveContains(matchArtist) == true
+        // Find a result that closely matches both the artist and the song/album name
+        let bestMatch = results.first { item in
+            let itemArtist = (item["artistName"] as? String) ?? ""
+            let itemName = (item["trackName"] as? String) ?? (item["collectionName"] as? String) ?? ""
+            
+            let artistMatches = itemArtist.localizedCaseInsensitiveContains(targetArtist) || targetArtist.localizedCaseInsensitiveContains(itemArtist)
+            let nameMatches = itemName.localizedCaseInsensitiveContains(targetTitle) || targetTitle.localizedCaseInsensitiveContains(itemName)
+            
+            return artistMatches && nameMatches
         } ?? results.first
         
-        guard let art100 = best?["artworkUrl100"] as? String else { return nil }
+        guard let art100 = best?["artworkUrl100"] ?? best?["artworkUrl100"] as? String ?? (best?["artworkUrl100"] as? String) else {
+            // fallback extraction
+            if let art = best?["artworkUrl100"] as? String {
+                return URL(string: art.replacingOccurrences(of: "100x100", with: "600x600"))
+            }
+            return nil
+        }
+        
+        if let artStr = best?["artworkUrl100"] as? String {
+            return URL(string: artStr.replacingOccurrences(of: "100x100", with: "600x600"))
+        }
+        return nil
+    }
+    
+    private static func searchITunesLoose(term: String) async -> URL? {
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [
+            .init(name: "term", value: term),
+            .init(name: "limit", value: "1")
+        ]
+        guard let url = c.url,
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = json["results"] as? [[String: Any]],
+              let first = results.first,
+              let art100 = first["artworkUrl100"] as? String else {
+            return nil
+        }
         return URL(string: art100.replacingOccurrences(of: "100x100", with: "600x600"))
     }
 }
