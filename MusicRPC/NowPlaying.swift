@@ -12,28 +12,62 @@ enum AppleMusicSource {
     static func current() async -> Track? {
         let p = MPMusicPlayerController.systemMusicPlayer
         guard p.playbackState == .playing, let item = p.nowPlayingItem else { return nil }
-        let title = item.title ?? "Unknown", artist = item.artist ?? "Unknown"
-        return Track(title: title, artist: artist, album: item.albumTitle ?? "",
+        let title = item.title ?? "Unknown", artist = item.artist ?? "Unknown", album = item.albumTitle ?? "Unknown"
+        let artworks = await fetchArtworks(title: title, artist: artist, album: album)
+        
+        return Track(title: title, artist: artist, album: album,
                      durationMs: Int(item.playbackDuration * 1000),
                      positionMs: Int(p.currentPlaybackTime * 1000),
-                     artworkURL: await artwork(title: title, artist: artist),
+                     artworkURL: artworks.staticURL,
+                     animatedArtworkURL: artworks.animatedURL,
                      source: .appleMusic)
     }
 
-    private static var cache: [String: URL] = [:]
-    /// Discord needs a URL, and MPMediaItemArtwork is local, so look the cover up via the iTunes Search API.
-    private static func artwork(title: String, artist: String) async -> URL? {
-        let key = "\(title)|\(artist)"
-        if let u = cache[key] { return u }
+    private static var cache: [String: (staticURL: URL?, animatedURL: URL?)] = [:]
+    
+    private static func fetchArtworks(title: String, artist: String, album: String) async -> (staticURL: URL?, animatedURL: URL?) {
+        let key = "\(title)|\(artist)|\(album)"
+        if let cached = cache[key] { return cached }
+        
         var c = URLComponents(string: "https://itunes.apple.com/search")!
-        c.queryItems = [.init(name: "term", value: "\(title) \(artist)"), .init(name: "entity", value: "song"), .init(name: "limit", value: "1")]
+        c.queryItems = [
+            .init(name: "term", value: "\(album.isEmpty ? title : album) \(artist)"),
+            .init(name: "entity", value: "album"),
+            .init(name: "limit", value: "1")
+        ]
+        
         guard let (data, _) = try? await URLSession.shared.data(from: c.url!),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let r = (json["results"] as? [[String: Any]])?.first,
-              let s = r["artworkUrl100"] as? String,
-              let url = URL(string: s.replacingOccurrences(of: "100x100", with: "512x512")) else { return nil }
-        cache[key] = url
-        return url
+              let s = r["artworkUrl100"] as? String else {
+            return await fetchArtworksBySong(title: title, artist: artist)
+        }
+        
+        let staticURL = URL(string: s.replacingOccurrences(of: "100x100", with: "1000x1000"))
+        let animatedURL: URL? = nil
+        
+        let result = (staticURL, animatedURL)
+        cache[key] = result
+        return result
+    }
+    
+    private static func fetchArtworksBySong(title: String, artist: String) async -> (staticURL: URL?, animatedURL: URL?) {
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [
+            .init(name: "term", value: "\(title) \(artist)"),
+            .init(name: "entity", value: "song"),
+            .init(name: "limit", value: "1")
+        ]
+        
+        guard let (data, _) = try? await URLSession.shared.data(from: c.url!),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let r = (json["results"] as? [[String: Any]])?.first,
+              let s = r["artworkUrl100"] as? String else {
+            return (nil, nil)
+        }
+        
+        let staticURL = URL(string: s.replacingOccurrences(of: "100x100", with: "1000x1000"))
+        return (staticURL, nil)
     }
 }
 
@@ -101,12 +135,4 @@ enum SpotifySource {
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
               j["is_playing"] as? Bool == true,
               j["currently_playing_type"] as? String == "track",
-              let item = j["item"] as? [String: Any] else { return nil }
-        let artists = (item["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: ", ") ?? ""
-        let album = item["album"] as? [String: Any]
-        let img = (album?["images"] as? [[String: Any]])?.first?["url"] as? String
-        return Track(title: item["name"] as? String ?? "", artist: artists, album: album?["name"] as? String ?? "",
-                     durationMs: item["duration_ms"] as? Int ?? 0, positionMs: j["progress_ms"] as? Int ?? 0,
-                     artworkURL: img.flatMap(URL.init), source: .spotify)
-    }
-}
+              let item = j
