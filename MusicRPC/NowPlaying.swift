@@ -48,19 +48,16 @@ enum AppleMusicSource {
         
         if let cached = cache[key] { return (cached, nil) }
         
-        // Tier 1: Search by exact Song + Artist and validate name matches
         if let url = await searchITunesWithValidation(term: "\(cleanTitle) \(primaryArtist)", targetTitle: cleanTitle, targetArtist: primaryArtist, entity: "song") {
             cache[key] = url
             return (url, nil)
         }
         
-        // Tier 2: Search by Album + Artist if song search fails
         if !cleanAlbum.isEmpty, let url = await searchITunesWithValidation(term: "\(cleanAlbum) \(primaryArtist)", targetTitle: cleanAlbum, targetArtist: primaryArtist, entity: "album") {
             cache[key] = url
             return (url, nil)
         }
         
-        // Tier 3: Loose fallback search
         if let url = await searchITunesLoose(term: "\(cleanTitle) \(primaryArtist)") {
             cache[key] = url
             return (url, nil)
@@ -83,7 +80,6 @@ enum AppleMusicSource {
             return nil
         }
         
-        // Find a result that closely matches both the artist and the song/album name
         let bestMatch = results.first { item in
             let itemArtist = (item["artistName"] as? String) ?? ""
             let itemName = (item["trackName"] as? String) ?? (item["collectionName"] as? String) ?? ""
@@ -94,18 +90,8 @@ enum AppleMusicSource {
             return artistMatches && nameMatches
         } ?? results.first
         
-        guard let art100 = best?["artworkUrl100"] ?? best?["artworkUrl100"] as? String ?? (best?["artworkUrl100"] as? String) else {
-            // fallback extraction
-            if let art = best?["artworkUrl100"] as? String {
-                return URL(string: art.replacingOccurrences(of: "100x100", with: "600x600"))
-            }
-            return nil
-        }
-        
-        if let artStr = best?["artworkUrl100"] as? String {
-            return URL(string: artStr.replacingOccurrences(of: "100x100", with: "600x600"))
-        }
-        return nil
+        guard let best = bestMatch, let art100 = best["artworkUrl100"] as? String else { return nil }
+        return URL(string: art100.replacingOccurrences(of: "100x100", with: "600x600"))
     }
     
     private static func searchITunesLoose(term: String) async -> URL? {
