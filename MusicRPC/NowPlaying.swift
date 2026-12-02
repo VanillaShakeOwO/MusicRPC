@@ -12,7 +12,9 @@ enum AppleMusicSource {
     static func current() async -> Track? {
         let p = MPMusicPlayerController.systemMusicPlayer
         guard p.playbackState == .playing, let item = p.nowPlayingItem else { return nil }
-        let title = item.title ?? "Unknown", artist = item.artist ?? "Unknown", album = item.albumTitle ?? "Unknown"
+        let title = item.title ?? "Unknown"
+        let artist = item.artist ?? "Unknown"
+        let album = item.albumTitle ?? ""
         let artworks = await fetchArtworks(title: title, artist: artist, album: album)
         
         return Track(title: title, artist: artist, album: album,
@@ -23,51 +25,62 @@ enum AppleMusicSource {
                      source: .appleMusic)
     }
 
-    private static var cache: [String: (staticURL: URL?, animatedURL: URL?)] = [:]
+    private static var cache: [String: URL] = [:]
     
-    private static func fetchArtworks(title: String, artist: String, album: String) async -> (staticURL: URL?, animatedURL: URL?) {
-        let key = "\(title)|\(artist)|\(album)"
-        if let cached = cache[key] { return cached }
-        
-        var c = URLComponents(string: "https://itunes.apple.com/search")!
-        c.queryItems = [
-            .init(name: "term", value: "\(album.isEmpty ? title : album) \(artist)"),
-            .init(name: "entity", value: "album"),
-            .init(name: "limit", value: "1")
+    private static func clean(_ text: String) -> String {
+        let patterns = [
+            "\\s*\\((?:feat|ft|with)\\.[^)]*\\)",
+            "\\s*\\[(?:feat|ft|with|Explicit|Deluxe)[^\\]]*\\]",
+            "\\s*-\\s*(?:Single|EP|Deluxe).*$"
         ]
-        
-        guard let (data, _) = try? await URLSession.shared.data(from: c.url!),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let r = (json["results"] as? [[String: Any]])?.first,
-              let s = r["artworkUrl100"] as? String else {
-            return await fetchArtworksBySong(title: title, artist: artist)
+        var result = text
+        for pattern in patterns {
+            result = result.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
         }
-        
-        let staticURL = URL(string: s.replacingOccurrences(of: "100x100", with: "1000x1000"))
-        let animatedURL: URL? = nil
-        
-        let result = (staticURL, animatedURL)
-        cache[key] = result
-        return result
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     
-    private static func fetchArtworksBySong(title: String, artist: String) async -> (staticURL: URL?, animatedURL: URL?) {
-        var c = URLComponents(string: "https://itunes.apple.com/search")!
-        c.queryItems = [
-            .init(name: "term", value: "\(title) \(artist)"),
-            .init(name: "entity", value: "song"),
-            .init(name: "limit", value: "1")
-        ]
+    private static func fetchArtworks(title: String, artist: String, album: String) async -> (staticURL: URL?, animatedURL: URL?) {
+        let primaryArtist = artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?.trimmingCharacters(in: .whitespaces) ?? artist
+        let cleanTitle = clean(title)
+        let cleanAlbum = clean(album)
+        let key = "\(cleanTitle)|\(primaryArtist)|\(cleanAlbum)"
         
-        guard let (data, _) = try? await URLSession.shared.data(from: c.url!),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let r = (json["results"] as? [[String: Any]])?.first,
-              let s = r["artworkUrl100"] as? String else {
-            return (nil, nil)
+        if let cached = cache[key] { return (cached, nil) }
+        
+        if let url = await searchITunes(term: "\(cleanTitle) \(primaryArtist)", entity: "song", matchArtist: primaryArtist) {
+            cache[key] = url
+            return (url, nil)
         }
         
-        let staticURL = URL(string: s.replacingOccurrences(of: "100x100", with: "1000x1000"))
-        return (staticURL, nil)
+        if !cleanAlbum.isEmpty, let url = await searchITunes(term: "\(cleanAlbum) \(primaryArtist)", entity: "album", matchArtist: primaryArtist) {
+            cache[key] = url
+            return (url, nil)
+        }
+        
+        return (nil, nil)
+    }
+    
+    private static func searchITunes(term: String, entity: String, matchArtist: String) async -> URL? {
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [
+            .init(name: "term", value: term),
+            .init(name: "entity", value: entity),
+            .init(name: "limit", value: "5")
+        ]
+        guard let url = c.url,
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = json["results"] as? [[String: Any]], !results.isEmpty else {
+            return nil
+        }
+        
+        let best = results.first {
+            ($0["artistName"] as? String)?.localizedCaseInsensitiveContains(matchArtist) == true
+        } ?? results.first
+        
+        guard let art100 = best?["artworkUrl100"] as? String else { return nil }
+        return URL(string: art100.replacingOccurrences(of: "100x100", with: "600x600"))
     }
 }
 
