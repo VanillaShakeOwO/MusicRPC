@@ -41,6 +41,7 @@ final class DiscordGateway: NSObject, ObservableObject {
         publish("Connecting…")
         seq = nil
         task = session.webSocketTask(with: URL(string: "wss://gateway.discord.gg/?v=10&encoding=json")!)
+        task?.maximumMessageSize = 64 * 1024 * 1024
         task?.resume()
         receive()
     }
