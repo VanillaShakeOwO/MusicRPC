@@ -9,6 +9,7 @@ struct Track: Equatable {
     var durationMs: Int
     var positionMs: Int
     var artworkURL: URL?
+    var animatedArtworkURL: URL? // Added for motion covers
     var source: Source
 }
 
