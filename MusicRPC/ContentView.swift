@@ -63,6 +63,4 @@ struct ContentView: View {
     }
 }
 
-struct StatusRow: View {
-    var body: some View { LabeledContent("Discord", value: gateway.status) }
-}
+struct StatusRow: View { @ObservedObject var gateway: DiscordGateway; var body: some View { LabeledContent("Discord", value: gateway.status) }}
