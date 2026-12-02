@@ -21,7 +21,7 @@ struct ContentView: View {
                 Section("Discord") {
                     SecureField("Account token", text: $tokenInput)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Save token") { Keychain.set(tokenInput, for: "discord.token"); tokenInput = "" }
+                    Button("Save token") { Keychain.set(tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\"", with: ""), for: "discord.token"); tokenInput = "" }
                     TextField("Application ID (for album art)", text: $settings.config.applicationID)
                         .keyboardType(.numberPad)
                     Picker("Status", selection: $settings.config.status) {
