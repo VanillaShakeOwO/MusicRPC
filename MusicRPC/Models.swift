@@ -1,4 +1,26 @@
 import Foundation
+import SwiftUI
+
+final class SettingsStore: ObservableObject {
+    @Published var config: RPCConfig {
+        didSet { save() }
+    }
+    
+    init() {
+        if let data = UserDefaults.standard.data(forKey: "rpc_config"),
+           let decoded = try? JSONDecoder().decode(RPCConfig.self, from: data) {
+            self.config = decoded
+        } else {
+            self.config = RPCConfig()
+        }
+    }
+    
+    private func save() {
+        if let encoded = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(encoded, forKey: "rpc_config")
+        }
+    }
+}
 
 struct RPCConfig: Codable {
     var enabled: Bool = true
@@ -47,8 +69,59 @@ struct Track: Equatable {
     let artist: String
     let album: String
     let artworkURL: URL?
+    let animatedArtworkURL: URL?
     let isPlaying: Bool
     let positionMs: Int
     let durationMs: Int
     let source: MusicSource
+}
+
+public struct MusicRPCAttributes: Codable {
+    public struct ContentState: Codable, Hashable {
+        var trackTitle: String
+        var artistName: String
+        var isRunning: Bool
+    }
+    var appName: String = "Music RPC"
+}
+
+#if canImport(ActivityKit)
+import ActivityKit
+extension MusicRPCAttributes: ActivityAttributes {}
+#endif
+
+enum Keychain {
+    static func set(_ value: String, for key: String) {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key,
+            kSecValueData as String: data
+        ]
+        SecItemDelete(query as CFDictionary)
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func get(_ key: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+           let data = result as? Data {
+            return String(data: data, encoding: .utf8)
+        }
+        return nil
+    }
+
+    static func delete(_ key: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 }
