@@ -47,11 +47,15 @@ final class RPCEngine: ObservableObject {
         }
         track = found
         guard let t = found else {
-            if lastSent != "none" { gateway.setPresence(activities: [], status: c.status); lastSent = "none" }
+            if lastSent != "none" {
+                let idleAct: [String: Any] = ["name": c.idleText, "type": 0]
+                gateway.setPresence(activities: c.idleText.isEmpty ? [] : [idleAct], status: c.status)
+                lastSent = "none"
+            }
             return
         }
-        // Only re-send when the song or the user's config changed (avoid spamming Discord).
-        let sig = "\(t.source)|\(t.title)|\(t.artist)|\(Int(Date().timeIntervalSince1970 - Double(t.positionMs) / 1000) / 3)|\(c)"
+        let hasCachedArt = t.artworkURL == nil || assetCache[t.artworkURL!] != nil
+        let sig = "\(t.source)|\(t.title)|\(t.artist)|\(Int(Date().timeIntervalSince1970 - Double(t.positionMs) / 1000) / 3)|\(hasCachedArt)|\(c)"
         guard sig != lastSent else { return }
         lastSent = sig
         let activity = await buildActivity(t, c)
@@ -79,6 +83,13 @@ final class RPCEngine: ObservableObject {
            let key = await externalAsset(url, appID: c.applicationID) {
             var assets: [String: Any] = ["large_image": key]
             let lt = fill(c.largeText, t); if !lt.isEmpty { assets["large_text"] = lt }
+            
+            if c.showSmallBadge {
+                assets["small_image"] = t.source == .appleMusic ? "music" : "spotify"
+                let st = fill(c.smallBadgeText, t)
+                if !st.isEmpty { assets["small_text"] = st }
+            }
+            
             a["assets"] = assets
         }
         return a
