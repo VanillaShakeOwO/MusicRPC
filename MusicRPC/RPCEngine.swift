@@ -55,7 +55,7 @@ final class RPCEngine: ObservableObject {
             return
         }
         let hasCachedArt = t.artworkURL == nil || assetCache[t.artworkURL!] != nil
-        let sig = "\(t.source)|\(t.title)|\(t.artist)|\(Int(Date().timeIntervalSince1970 - Double(t.positionMs) / 1000) / 3)|\(hasCachedArt)|\(c)"
+        let sig = "\(t.source)|\(t.title)|\(t.artist)|\(t.isPlaying)|\(Int(Date().timeIntervalSince1970 - Double(t.positionMs) / 1000) / 3)|\(hasCachedArt)|\(c)"
         guard sig != lastSent else { return }
         lastSent = sig
         let activity = await buildActivity(t, c)
@@ -70,22 +70,27 @@ final class RPCEngine: ObservableObject {
     }
 
     private func buildActivity(_ t: Track, _ c: RPCConfig) async -> [String: Any] {
-        var a: [String: Any] = ["name": fill(c.activityName, t), "type": 2]   // 2 = Listening
+        var a: [String: Any] = ["name": fill(c.activityName, t), "type": 2]
         let d = fill(c.details, t), s = fill(c.state, t)
         if !d.isEmpty { a["details"] = d }
         if !s.isEmpty { a["state"] = s }
         if !c.applicationID.isEmpty { a["application_id"] = c.applicationID }
-        if c.showTimestamps, t.durationMs > 0 {
+        
+        // Timestamps (only show running timestamps when actually playing)
+        if c.showTimestamps, t.durationMs > 0, t.isPlaying {
             let start = Int(Date().timeIntervalSince1970 * 1000) - t.positionMs
             a["timestamps"] = ["start": start, "end": start + t.durationMs]
         }
+        
         if c.showArtwork, let url = t.artworkURL, !c.applicationID.isEmpty,
            let key = await externalAsset(url, appID: c.applicationID) {
             var assets: [String: Any] = ["large_image": key]
             let lt = fill(c.largeText, t); if !lt.isEmpty { assets["large_text"] = lt }
             
             if c.showSmallBadge {
-                assets["small_image"] = t.source == .appleMusic ? "music" : "spotify"
+                // If paused, change the small icon to a pause symbol; if playing, use a play/music symbol
+                // Note: You must upload assets named "paused" and "playing" (or match your Dev Portal Art Assets names)
+                assets["small_image"] = t.isPlaying ? "playing" : "paused"
                 let st = fill(c.smallBadgeText, t)
                 if !st.isEmpty { assets["small_text"] = st }
             }
@@ -95,7 +100,6 @@ final class RPCEngine: ObservableObject {
         return a
     }
 
-    /// Converts an image URL into a Discord "mp:external/..." asset key.
     private func externalAsset(_ url: URL, appID: String) async -> String? {
         if let k = assetCache[url] { return k }
         var req = URLRequest(url: URL(string: "https://discord.com/api/v9/applications/\(appID)/external-assets")!)
@@ -112,7 +116,6 @@ final class RPCEngine: ObservableObject {
     }
 }
 
-/// Plays inaudible audio (mixing with other apps) so iOS keeps the app alive in the background.
 final class SilentAudio {
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
@@ -121,7 +124,7 @@ final class SilentAudio {
         try? AVAudioSession.sharedInstance().setActive(true)
         let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
         let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 44100)!
-        buf.frameLength = 44100   // zero-filled = silence
+        buf.frameLength = 44100   
         engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: fmt)
         try? engine.start()
         node.scheduleBuffer(buf, at: nil, options: .loops)
