@@ -6,16 +6,14 @@ struct MusicRPCApp: App {
     @StateObject private var engine: RPCEngine
 
     init() {
-        let s = SettingsStore()
-        _settings = StateObject(wrappedValue: s)
-        _engine = StateObject(wrappedValue: RPCEngine(settings: s))
+        let settingsStore = SettingsStore()
+        _settings = StateObject(wrappedValue: settingsStore)
+        _engine = StateObject(wrappedValue: RPCEngine(settings: settingsStore))
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(settings)
-                .environmentObject(engine)
+            ContentView(settings: settings, engine: engine)
         }
     }
 }
