@@ -16,7 +16,6 @@ enum AppleMusicSource {
         
         var artworkURL: URL? = nil
         if let artwork = item.artwork, let image = artwork.image(at: CGSize(width: 300, height: 300)) {
-            // Save temporary artwork file if needed or use cache path
             let tempDir = FileManager.default.temporaryDirectory
             let fileURL = tempDir.appendingPathComponent("artwork.jpg")
             if let data = image.jpegData(compressionQuality: 0.8) {
