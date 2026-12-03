@@ -81,19 +81,30 @@ final class RPCEngine: ObservableObject {
             a["timestamps"] = ["start": start, "end": start + t.durationMs]
         }
         
-        if c.showArtwork, let url = t.artworkURL, !c.applicationID.isEmpty,
+        // Option 3: Choose target artwork (prefers animated if present)
+        let targetArtURL = t.animatedArtworkURL ?? t.artworkURL
+        
+        if c.showArtwork, let url = targetArtURL, !c.applicationID.isEmpty,
            let key = await externalAsset(url, appID: c.applicationID) {
             var assets: [String: Any] = ["large_image": key]
             let lt = fill(c.largeText, t); if !lt.isEmpty { assets["large_text"] = lt }
             
             if c.showSmallBadge {
-                assets["small_image"] = t.isPlaying ? "playing" : "paused"
+                // Option 2: Source-specific asset key selection
+                let baseKey = (t.source == .appleMusic) ? c.appleMusicAssetKey : c.spotifyAssetKey
+                assets["small_image"] = t.isPlaying ? baseKey : "paused"
                 let st = fill(c.smallBadgeText, t)
                 assets["small_text"] = st.isEmpty ? t.title : st
             }
             
             a["assets"] = assets
         }
+        
+        // Option 1: Clickable Action Buttons integration
+        a["buttons"] = [
+            ["label": "Listen on \(t.source.rawValue)", "url": "https://music.apple.com"]
+        ]
+        
         return a
     }
 
