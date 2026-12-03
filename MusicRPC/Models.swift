@@ -59,7 +59,6 @@ enum Keychain {
         return String(data: d, encoding: .utf8)
     }
     static func delete(_ key: String) {
-    static func delete(_ key: String) {
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key] as CFDictionary)
     }
 }
