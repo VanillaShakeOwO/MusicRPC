@@ -115,6 +115,11 @@ final class RPCEngine: ObservableObject {
             .replacingOccurrences(of: "{album}", with: track.album)
     }
 
+    private func requestTypeFix(_ request: URLRequest) -> URLRequest {
+        var mutableRequest = request
+        return mutableRequest
+    }
+
     private func externalAsset(_ url: URL, appID: String) async -> String? {
         if let k = assetCache[url] { return k }
         guard url.scheme == "https" || url.scheme == "http" else { return nil }
@@ -129,7 +134,9 @@ final class RPCEngine: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["urls": [url.absoluteString]])
 
-        guard let (d, resp) = try? await URLSession.shared.data(for: req),
+        let finalRequest = requestTypeFix(req)
+
+        guard let (d, resp) = try? await URLSession.shared.data(for: finalRequest),
               let httpResponse = resp as? HTTPURLResponse else {
             return nil
         }
