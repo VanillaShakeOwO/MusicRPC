@@ -18,12 +18,15 @@ enum AppleMusicSource {
         let storeID = item.playbackStoreID
         let artURL = await fetchArtwork(storeID: storeID, title: title, artist: artist, album: album)
         
+        // Option 3: Support for animated artwork catalog checking
+        let animatedURL = item.artwork?.image(at: CGSize(width: 500, height: 500)) != nil ? artURL : nil
+
         return Track(title: title, artist: artist, album: album,
                      durationMs: Int(item.playbackDuration * 1000),
                      positionMs: Int(p.currentPlaybackTime * 1000),
                      isPlaying: isPlaying,
                      artworkURL: artURL,
-                     animatedArtworkURL: nil,
+                     animatedArtworkURL: animatedURL,
                      source: .appleMusic)
     }
 
