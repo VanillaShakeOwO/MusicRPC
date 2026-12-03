@@ -1,69 +1,54 @@
 import Foundation
-import Security
-
-struct Track: Equatable {
-    enum Source: String { case spotify = "Spotify", appleMusic = "Apple Music" }
-    var title: String
-    var artist: String
-    var album: String
-    var durationMs: Int
-    var positionMs: Int
-    var isPlaying: Bool
-    var artworkURL: URL?
-    var animatedArtworkURL: URL?
-    var source: Source
-}
 
 struct RPCConfig: Codable {
-    var enabled = true
-    var showSpotify = true
-    var showAppleMusic = true
-    var activityName = "{app}"
-    var details = "{title}"
-    var state = "by {artist}"
-    var largeText = "{album}"
-    var showArtwork = true
-    var showTimestamps = true
-    var showSmallBadge = true
-    var smallBadgeText = "{title}"
-    var idleText = "Idle"
-    var status = "online"
-    var applicationID = ""
-    var spotifyClientID = ""
+    var enabled: Bool = true
+    var showAppleMusic: Bool = true
+    var showSpotify: Bool = false
+    var spotifyClientID: String = ""
+    var applicationID: String = ""
+    var status: String = "online"
     
-    // New additions for Themes, Presets, and Custom Badges
-    var activePreset = "Default"
-    var appleMusicAssetKey = "playing"
-    var spotifyAssetKey = "playing"
+    var activityName: String = "Music"
+    var details: String = "{title}"
+    var state: String = "{artist}"
+    var largeText: String = "{album}"
+    var idleText: String = "Idle"
+    
+    var showArtwork: Bool = true
+    var showTimestamps: Bool = true
+    var showSmallBadge: Bool = false
+    var smallBadgeText: String = "{app}"
+    var appleMusicAssetKey: String = "apple_music"
+    var spotifyAssetKey: String = "spotify"
 }
 
-final class SettingsStore: ObservableObject {
-    @Published var config: RPCConfig { didSet { save() } }
-    private let key = "rpc.config"
-    init() {
-        if let d = UserDefaults.standard.data(forKey: key),
-           let c = try? JSONDecoder().decode(RPCConfig.self, from: d) { config = c } else { config = RPCConfig() }
-    }
-    private func save() {
-        if let d = try? JSONEncoder().encode(config) { UserDefaults.standard.set(d, forKey: key) }
-    }
+struct RPCTheme: Identifiable, Hashable {
+    let id = UUID()
+    let name: String
+    let activityName: String
+    let details: String
+    let state: String
+    let largeText: String
+    
+    static let presets: [RPCTheme] = [
+        RPCTheme(name: "Minimalist", activityName: "Listening to Music", details: "{title}", state: "{artist}", largeText: "{album}"),
+        RPCTheme(name: "Gamer Vibe", activityName: "Vibing to {app}", details: "🎵 {title}", state: "👤 {artist}", largeText: "High Quality Audio"),
+        RPCTheme(name: "Detailed Streamer", activityName: "{app} Audio Stream", details: "{title} by {artist}", state: "Album: {album}", largeText: "Playing Live")
+    ]
 }
 
-enum Keychain {
-    static func set(_ value: String, for key: String) {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
-        SecItemDelete(q as CFDictionary)
-        var add = q; add[kSecValueData as String] = Data(value.utf8)
-        SecItemAdd(add as CFDictionary, nil)
-    }
-    static func get(_ key: String) -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key,
-                                kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
-    }
-    static func delete(_ key: String) {
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key] as CFDictionary)
-    }
+enum MusicSource: String, Codable {
+    case appleMusic = "Apple Music"
+    case spotify = "Spotify"
+}
+
+struct Track: Equatable {
+    let title: String
+    let artist: String
+    let album: String
+    let artworkURL: URL?
+    let isPlaying: Bool
+    let positionMs: Int
+    let durationMs: Int
+    let source: MusicSource
 }
