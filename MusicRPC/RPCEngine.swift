@@ -164,8 +164,9 @@ final class NetworkMonitor {
 
     func start() {
         monitor.pathUpdateHandler = { [weak self] path in
+            guard let self = self else { return }
             let connected = path.status == .satisfied
-            if let self = self, !self.isConnected && connected {
+            if !self.isConnected && connected {
                 DispatchQueue.main.async { self.onNetworkRestored?() }
             }
             self.isConnected = connected
