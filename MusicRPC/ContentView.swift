@@ -115,7 +115,19 @@ struct ContentView: View {
                         
                         Toggle("Apple Music", isOn: $settings.config.showAppleMusic)
                             .onChange(of: settings.config.showAppleMusic) { on in
-                                if on { Task { _ = await AppleMusicSource.requestAccess() } }
+                                import MediaPlayer
+
+// Inside your permission request call:
+if on {
+    Task {
+        await withCheckedContinuation { continuation in
+            MPMediaLibrary.requestAuthorization { status in
+                continuation.resume()
+            }
+        }
+    }
+}
+
                             }
                         
                         Toggle("Spotify", isOn: $settings.config.showSpotify)
