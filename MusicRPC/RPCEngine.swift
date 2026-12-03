@@ -123,19 +123,34 @@ final class RPCEngine: ObservableObject {
     }
 
     private func externalAsset(_ url: URL, appID: String) async -> String? {
-        if let k = assetCache[url] { return k }
-        var req = URLRequest(url: URL(string: "https://discord.com/api/v9/applications/\(appID)/external-assets")!)
-        req.httpMethod = "POST"
-        req.setValue(token, forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["urls": [url.absoluteString]])
-        guard let (d, _) = try? await URLSession.shared.data(for: req),
-              let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]],
-              let path = arr.first?["external_asset_path"] as? String else { return nil }
-        let key = "mp:" + path
-        assetCache[url] = key
-        return key
+    if let k = assetCache[url] { return k }
+    
+    // Ensure the URL is valid for upload (must be http/https or a reachable endpoint)
+    // Local file paths need to be properly handled or uploaded via a web proxy if Discord rejects file:// URLs.
+    guard url.scheme == "http" || url.scheme == "https" else {
+        // If it's a local file path (like Apple Music temp files), you may need a hosting bridge 
+        // or to pass direct web-hosted CDNs if available.
+        return nil
     }
+
+    var req = URLRequest(url: URL(string: "https://discord.com/api/v9/applications/\(appID)/external-assets")!)
+    req.httpMethod = "POST"
+    req.setValue(token, forHTTPHeaderField: "Authorization")
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.httpBody = try? JSONSerialization.data(withJSONObject: ["urls": [url.absoluteString]])
+    
+    guard let (d, resp) = try? await URLSession.shared.data(for: req),
+          let httpResponse = resp as? HTTPURLResponse,
+          httpResponse.statusCode == 200,
+          let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]],
+          let path = arr.first?["external_asset_path"] as? String else {
+        return nil
+    }
+    
+    let key = "mp:" + path
+    assetCache[url] = key
+    return key
+}
 
     private func updateLiveActivity(for track: Track?) {
         #if canImport(ActivityKit)
