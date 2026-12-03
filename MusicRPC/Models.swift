@@ -1,4 +1,4 @@
-import Foundation
+ import Foundation
 import Security
 
 struct Track: Equatable {
@@ -24,6 +24,9 @@ struct RPCConfig: Codable {
     var largeText = "{album}"
     var showArtwork = true
     var showTimestamps = true
+    var showSmallBadge = true           // Small icon badge over artwork
+    var smallBadgeText = "{app}"        // Hover text for small badge
+    var idleText = "Idle"               // Status text when nothing plays
     var status = "online"               // online | idle | dnd
     var applicationID = ""              // your Discord dev-portal app ID (needed for artwork)
     var spotifyClientID = ""
