@@ -139,15 +139,17 @@ final class RPCEngine: ObservableObject {
 
     private func updateLiveActivity(for track: Track?) {
         #if canImport(ActivityKit)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = MusicRPCAttributes.ContentState(
-            trackTitle: track?.title ?? "Idle",
-            artistName: track?.artist ?? "Waiting for music",
-            isRunning: running
-        )
-        Task {
-            for activity in Activity<MusicRPCAttributes>.activities {
-                await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(60)))
+        if #available(iOS 16.2, *) {
+            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+            let state = MusicRPCAttributes.ContentState(
+                trackTitle: track?.title ?? "Idle",
+                artistName: track?.artist ?? "Waiting for music",
+                isRunning: running
+            )
+            Task {
+                for activity in Activity<MusicRPCAttributes>.activities {
+                    await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(60)))
+                }
             }
         }
         #endif
@@ -166,7 +168,7 @@ final class NetworkMonitor {
             if let self = self, !self.isConnected && connected {
                 DispatchQueue.main.async { self.onNetworkRestored?() }
             }
-            self?.isConnected = connected
+            self.isConnected = connected
         }
         monitor.start(queue: queue)
     }
