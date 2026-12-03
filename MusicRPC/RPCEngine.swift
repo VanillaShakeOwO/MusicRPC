@@ -87,10 +87,9 @@ final class RPCEngine: ObservableObject {
             let lt = fill(c.largeText, t); if !lt.isEmpty { assets["large_text"] = lt }
             
             if c.showSmallBadge {
-                // Switches between "playing" and "paused" asset keys based on player state
                 assets["small_image"] = t.isPlaying ? "playing" : "paused"
                 let st = fill(c.smallBadgeText, t)
-                if !st.isEmpty { assets["small_text"] = st }
+                assets["small_text"] = st.isEmpty ? t.title : st
             }
             
             a["assets"] = assets
