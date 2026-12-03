@@ -81,10 +81,7 @@ final class RPCEngine: ObservableObject {
             a["timestamps"] = ["start": start, "end": start + t.durationMs]
         }
         
-        // Use standard artwork URL safely (fallback to regular if animated is nil)
-        let targetArtURL = t.animatedArtworkURL ?? t.artworkURL
-        
-        if c.showArtwork, let url = targetArtURL, !c.applicationID.isEmpty,
+        if c.showArtwork, let url = t.artworkURL, !c.applicationID.isEmpty,
            let key = await externalAsset(url, appID: c.applicationID) {
             var assets: [String: Any] = ["large_image": key]
             let lt = fill(c.largeText, t); if !lt.isEmpty { assets["large_text"] = lt }
@@ -98,12 +95,6 @@ final class RPCEngine: ObservableObject {
             
             a["assets"] = assets
         }
-        
-        // Safe Action Buttons (Must be valid HTTP/HTTPS URLs)
-        let buttonUrl = (t.source == .spotify) ? "https://spotify.com" : "https://music.apple.com"
-        a["buttons"] = [
-            ["label": "Listen on \(t.source.rawValue)", "url": buttonUrl]
-        ]
         
         return a
     }
