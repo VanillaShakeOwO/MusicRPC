@@ -1,5 +1,9 @@
 import Foundation
 import AVFoundation
+import Network
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
 
 @MainActor
 final class RPCEngine: ObservableObject {
@@ -13,8 +17,12 @@ final class RPCEngine: ObservableObject {
     private var lastSent: String?
     private var assetCache: [URL: String] = [:]
     private let keepAlive = SilentAudio()
+    private let networkMonitor = NetworkMonitor()
 
-    init(settings: SettingsStore) { self.settings = settings }
+    init(settings: SettingsStore) {
+        self.settings = settings
+        setupNetworkMonitor()
+    }
 
     var token: String { Keychain.get("discord.token") ?? "" }
 
@@ -23,6 +31,8 @@ final class RPCEngine: ObservableObject {
         running = true
         keepAlive.start()
         gateway.connect(token: token)
+        networkMonitor.start()
+        
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.tick()
@@ -32,9 +42,22 @@ final class RPCEngine: ObservableObject {
     }
 
     func stop() {
-        running = false; loop?.cancel(); keepAlive.stop()
+        running = false
+        loop?.cancel()
+        keepAlive.stop()
+        networkMonitor.stop()
         gateway.setPresence(activities: [], status: settings.config.status)
-        gateway.disconnect(); lastSent = nil; track = nil
+        gateway.disconnect()
+        lastSent = nil
+        track = nil
+        updateLiveActivity(for: nil)
+    }
+
+    private func setupNetworkMonitor() {
+        networkMonitor.onNetworkRestored = { [weak self] in
+            guard let self = self, self.running else { return }
+            self.gateway.connect(token: self.token)
+        }
     }
 
     private func tick() async {
@@ -46,6 +69,8 @@ final class RPCEngine: ObservableObject {
                let t = await spotify.accessToken(clientID: c.spotifyClientID) { found = await SpotifySource.current(token: t) }
         }
         track = found
+        updateLiveActivity(for: found)
+        
         guard let t = found else {
             if lastSent != "none" {
                 let idleAct: [String: Any] = ["name": c.idleText, "type": 0]
@@ -92,10 +117,8 @@ final class RPCEngine: ObservableObject {
                 let st = fill(c.smallBadgeText, t)
                 assets["small_text"] = st.isEmpty ? t.title : st
             }
-            
             a["assets"] = assets
         }
-        
         return a
     }
 
@@ -113,6 +136,42 @@ final class RPCEngine: ObservableObject {
         assetCache[url] = key
         return key
     }
+
+    private func updateLiveActivity(for track: Track?) {
+        #if canImport(ActivityKit)
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = MusicRPCAttributes.ContentState(
+            trackTitle: track?.title ?? "Idle",
+            artistName: track?.artist ?? "Waiting for music",
+            isRunning: running
+        )
+        Task {
+            for activity in Activity<MusicRPCAttributes>.activities {
+                await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(60)))
+            }
+        }
+        #endif
+    }
+}
+
+final class NetworkMonitor {
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "NetworkMonitorQueue")
+    var onNetworkRestored: (() -> Void)?
+    var isConnected = true
+
+    func start() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let connected = path.status == .satisfied
+            if let self = self, !self.isConnected && connected {
+                DispatchQueue.main.async { self.onNetworkRestored?() }
+            }
+            self?.isConnected = connected
+        }
+        monitor.start(queue: queue)
+    }
+
+    func stop() { monitor.cancel() }
 }
 
 final class SilentAudio {
