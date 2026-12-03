@@ -25,7 +25,7 @@ struct RPCConfig: Codable {
     var showArtwork = true
     var showTimestamps = true
     var showSmallBadge = true
-    var smallBadgeText = "{title}"      // Displays song title on hover
+    var smallBadgeText = "{title}"
     var idleText = "Idle"
     var status = "online"
     var applicationID = ""
@@ -58,6 +58,7 @@ enum Keychain {
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
         return String(data: d, encoding: .utf8)
     }
+    static func delete(_ key: String) {
     static func delete(_ key: String) {
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key] as CFDictionary)
     }
