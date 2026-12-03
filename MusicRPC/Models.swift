@@ -1,4 +1,4 @@
- import Foundation
+import Foundation
 import Security
 
 struct Track: Equatable {
@@ -8,27 +8,27 @@ struct Track: Equatable {
     var album: String
     var durationMs: Int
     var positionMs: Int
+    var isPlaying: Bool               // Added playback state tracking
     var artworkURL: URL?
-    var animatedArtworkURL: URL? // Added for motion covers
+    var animatedArtworkURL: URL?
     var source: Source
 }
 
-/// Everything the user can customize. {title} {artist} {album} {app} are placeholders.
 struct RPCConfig: Codable {
     var enabled = true
     var showSpotify = true
     var showAppleMusic = true
-    var activityName = "{app}"          // "Listening to ___"
+    var activityName = "{app}"
     var details = "{title}"
     var state = "by {artist}"
     var largeText = "{album}"
     var showArtwork = true
     var showTimestamps = true
-    var showSmallBadge = true           // Small icon badge over artwork
-    var smallBadgeText = "{app}"        // Hover text for small badge
-    var idleText = "Idle"               // Status text when nothing plays
-    var status = "online"               // online | idle | dnd
-    var applicationID = ""              // your Discord dev-portal app ID (needed for artwork)
+    var showSmallBadge = true
+    var smallBadgeText = "{title}"      // Default to showing the song title
+    var idleText = "Idle"
+    var status = "online"
+    var applicationID = ""
     var spotifyClientID = ""
 }
 
