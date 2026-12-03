@@ -108,7 +108,6 @@ final class RPCEngine: ObservableObject {
         return a
     }
 
-
     private func externalAsset(_ url: URL, appID: String) async -> String? {
         if let k = assetCache[url] { return k }
         var req = URLRequest(url: URL(string: "https://discord.com/api/v9/applications/\(appID)/external-assets")!)
