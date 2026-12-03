@@ -21,7 +21,10 @@ struct ContentView: View {
                 Section("Discord") {
                     SecureField("Account token", text: $tokenInput)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Save token") { Keychain.set(tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\"", with: ""), for: "discord.token"); tokenInput = "" }
+                    Button("Save token") {
+                        Keychain.set(tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\"", with: ""), for: "discord.token")
+                        tokenInput = ""
+                    }
                     TextField("Application ID (for album art)", text: $settings.config.applicationID)
                         .keyboardType(.numberPad)
                     Picker("Status", selection: $settings.config.status) {
@@ -54,8 +57,13 @@ struct ContentView: View {
                     TextField("Line 1 (details)", text: $settings.config.details)
                     TextField("Line 2 (state)", text: $settings.config.state)
                     TextField("Artwork hover text", text: $settings.config.largeText)
+                    TextField("Idle / Paused status text", text: $settings.config.idleText)
                     Toggle("Album artwork", isOn: $settings.config.showArtwork)
                     Toggle("Progress bar", isOn: $settings.config.showTimestamps)
+                    Toggle("Small icon badge", isOn: $settings.config.showSmallBadge)
+                    if settings.config.showSmallBadge {
+                        TextField("Small badge hover text", text: $settings.config.smallBadgeText)
+                    }
                 }
             }
             .navigationTitle("Music RPC")
@@ -63,4 +71,7 @@ struct ContentView: View {
     }
 }
 
-struct StatusRow: View { @ObservedObject var gateway: DiscordGateway; var body: some View { LabeledContent("Discord", value: gateway.status) }}
+struct StatusRow: View {
+    @ObservedObject var gateway: DiscordGateway
+    var body: some View { LabeledContent("Discord", value: gateway.status) }
+}
