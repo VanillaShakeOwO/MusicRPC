@@ -81,7 +81,7 @@ final class RPCEngine: ObservableObject {
             a["timestamps"] = ["start": start, "end": start + t.durationMs]
         }
         
-        // Option 3: Choose target artwork (prefers animated if present)
+        // Use standard artwork URL safely (fallback to regular if animated is nil)
         let targetArtURL = t.animatedArtworkURL ?? t.artworkURL
         
         if c.showArtwork, let url = targetArtURL, !c.applicationID.isEmpty,
@@ -90,7 +90,6 @@ final class RPCEngine: ObservableObject {
             let lt = fill(c.largeText, t); if !lt.isEmpty { assets["large_text"] = lt }
             
             if c.showSmallBadge {
-                // Option 2: Source-specific asset key selection
                 let baseKey = (t.source == .appleMusic) ? c.appleMusicAssetKey : c.spotifyAssetKey
                 assets["small_image"] = t.isPlaying ? baseKey : "paused"
                 let st = fill(c.smallBadgeText, t)
@@ -100,13 +99,15 @@ final class RPCEngine: ObservableObject {
             a["assets"] = assets
         }
         
-        // Option 1: Clickable Action Buttons integration
+        // Safe Action Buttons (Must be valid HTTP/HTTPS URLs)
+        let buttonUrl = (t.source == .spotify) ? "https://spotify.com" : "https://music.apple.com"
         a["buttons"] = [
-            ["label": "Listen on \(t.source.rawValue)", "url": "https://music.apple.com"]
+            ["label": "Listen on \(t.source.rawValue)", "url": buttonUrl]
         ]
         
         return a
     }
+
 
     private func externalAsset(_ url: URL, appID: String) async -> String? {
         if let k = assetCache[url] { return k }
