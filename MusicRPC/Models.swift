@@ -8,7 +8,7 @@ struct Track: Equatable {
     var album: String
     var durationMs: Int
     var positionMs: Int
-    var isPlaying: Bool               // Added playback state tracking
+    var isPlaying: Bool
     var artworkURL: URL?
     var animatedArtworkURL: URL?
     var source: Source
@@ -25,7 +25,7 @@ struct RPCConfig: Codable {
     var showArtwork = true
     var showTimestamps = true
     var showSmallBadge = true
-    var smallBadgeText = "{title}"      // Default to showing the song title
+    var smallBadgeText = "{title}"      // Displays song title on hover
     var idleText = "Idle"
     var status = "online"
     var applicationID = ""
