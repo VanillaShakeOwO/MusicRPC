@@ -8,7 +8,6 @@ struct ContentView: View {
     var body: some View {
         NavigationView {
             ZStack {
-                // Subtle background gradient matching modern iOS music apps
                 LinearGradient(
                     colors: [Color.indigo.opacity(0.12), Color.purple.opacity(0.04), Color.black.opacity(0.8)],
                     startPoint: .topLeading,
@@ -132,6 +131,25 @@ struct ContentView: View {
                                 Button("Log in to Spotify") {
                                     Task { await engine.spotify.login(clientID: settings.config.spotifyClientID) }
                                 }
+                            }
+                        }
+                    }
+
+                    // MARK: - Theme Presets Picker
+                    Section("Theme Presets") {
+                        Picker("Quick Theme", selection: Binding(
+                            get: { settings.config.activityName },
+                            set: { newName in
+                                if let match = RPCTheme.presets.first(where: { $0.activityName == newName }) {
+                                    settings.config.activityName = match.activityName
+                                    settings.config.details = match.details
+                                    settings.config.state = match.state
+                                    settings.config.largeText = match.largeText
+                                }
+                            }
+                        )) {
+                            ForEach(RPCTheme.presets, id: \.activityName) { theme in
+                                Text(theme.name).tag(theme.activityName)
                             }
                         }
                     }
