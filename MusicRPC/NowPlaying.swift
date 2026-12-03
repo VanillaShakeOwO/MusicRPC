@@ -16,20 +16,8 @@ enum AppleMusicSource {
         let positionMs = Int(player.currentPlaybackTime * 1000)
         let isPlaying = player.playbackState == .playing
         
-        // 1. Fetch standard high-res static artwork via iTunes Search API fallback
         let artworkURL = await fetchHostedArtworkURL(title: title, artist: artist, album: album)
-        
-        // 2. Check for animated artwork video asset URL if supported by the system
-        var animatedArtworkURL: URL? = nil
-        #if compiler(>=6.0)
-        if #available(iOS 26.0, *) {
-            // Note: MPMediaItemAnimatedArtwork provides local video file URLs for animated covers
-            if let animatedArt = item.value(forKey: "animatedArtwork") as? MPMediaItemAnimatedArtwork {
-                // If an animated video asset handler is available, request its URL
-                // (Implementation relies on the system animated artwork provider block)
-            }
-        }
-        #endif
+        let animatedArtworkURL: URL? = nil
         
         return Track(
             title: title,
@@ -70,5 +58,51 @@ enum AppleMusicSource {
             return finalURL
         }
         return nil
+    }
+}
+
+enum SpotifySource {
+    static func current(token: String) async -> Track? {
+        var request = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/player/currently-playing")!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let httpResponse = response as? HTTPURLResponse,
+              httpResponse.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let item = json["item"] as? [String: Any] else {
+            return nil
+        }
+        
+        let title = item["name"] as? String ?? "Unknown"
+        let isPlaying = json["is_playing"] as? Bool ?? false
+        let progressMs = json["progress_ms"] as? Int ?? 0
+        
+        let albumDict = item["album"] as? [String: Any]
+        let albumName = albumDict?["name"] as? String ?? "Unknown Album"
+        
+        var artistsString = "Unknown Artist"
+        if let artists = item["artists"] as? [[String: Any]] {
+            artistsString = artists.compactMap { $0["name"] as? String }.joined(separator: ", ")
+        }
+        
+        let durationMs = item["duration_ms"] as? Int ?? 0
+        
+        var artworkURL: URL? = nil
+        if let images = albumDict?["images"] as? [[String: Any]], let firstImage = images.first, let urlStr = firstImage["url"] as? String {
+            artworkURL = URL(string: urlStr)
+        }
+        
+        return Track(
+            title: title,
+            artist: artistsString,
+            album: albumName,
+            artworkURL: artworkURL,
+            animatedArtworkURL: nil,
+            isPlaying: isPlaying,
+            positionMs: progressMs,
+            durationMs: durationMs,
+            source: .spotify
+        )
     }
 }
