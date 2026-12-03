@@ -3,7 +3,6 @@ import MediaPlayer
 import CryptoKit
 import AuthenticationServices
 
-// MARK: - Apple Music (system Music app only)
 enum AppleMusicSource {
     static func requestAccess() async -> Bool {
         await withCheckedContinuation { c in MPMediaLibrary.requestAuthorization { c.resume(returning: $0 == .authorized) } }
@@ -110,7 +109,6 @@ enum AppleMusicSource {
     }
 }
 
-// MARK: - Spotify (Web API, OAuth PKCE)
 @MainActor
 final class SpotifyAuth: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     @Published var loggedIn = Keychain.get("spotify.refresh") != nil
