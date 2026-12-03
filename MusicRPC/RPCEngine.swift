@@ -76,7 +76,6 @@ final class RPCEngine: ObservableObject {
         if !s.isEmpty { a["state"] = s }
         if !c.applicationID.isEmpty { a["application_id"] = c.applicationID }
         
-        // Timestamps (only show running timestamps when actually playing)
         if c.showTimestamps, t.durationMs > 0, t.isPlaying {
             let start = Int(Date().timeIntervalSince1970 * 1000) - t.positionMs
             a["timestamps"] = ["start": start, "end": start + t.durationMs]
@@ -88,8 +87,7 @@ final class RPCEngine: ObservableObject {
             let lt = fill(c.largeText, t); if !lt.isEmpty { assets["large_text"] = lt }
             
             if c.showSmallBadge {
-                // If paused, change the small icon to a pause symbol; if playing, use a play/music symbol
-                // Note: You must upload assets named "paused" and "playing" (or match your Dev Portal Art Assets names)
+                // Switches between "playing" and "paused" asset keys based on player state
                 assets["small_image"] = t.isPlaying ? "playing" : "paused"
                 let st = fill(c.smallBadgeText, t)
                 if !st.isEmpty { assets["small_text"] = st }
