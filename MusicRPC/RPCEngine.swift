@@ -106,8 +106,23 @@ final class RPCEngine: ObservableObject {
             largeImageKey = await externalAsset(artURL, appID: c.applicationID)
         }
 
-        let smallKey: String? = c.showSmallBadge
-            ? (track.source == .appleMusic ? c.appleMusicAssetKey : c.spotifyAssetKey) : nil
+        var smallKey: String?
+        if c.showSmallBadge {
+            if track.source == .appleMusic {
+                // Fetch Apple's official Music app icon and register it as an
+                // external Discord asset so it can be used as the small RPC image.
+                if let appIconURL = await AppleMusicSource.appIconURL() {
+                    smallKey = await externalAsset(appIconURL, appID: c.applicationID)
+                }
+                // Keep the user's configured asset key as a fallback if Apple's
+                // lookup service is temporarily unavailable.
+                if smallKey == nil, !c.appleMusicAssetKey.isEmpty {
+                    smallKey = c.appleMusicAssetKey
+                }
+            } else {
+                smallKey = c.spotifyAssetKey
+            }
+        }
 
         let payload = PresencePayload(
             applicationID: c.applicationID,

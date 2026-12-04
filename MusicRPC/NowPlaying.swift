@@ -4,6 +4,45 @@ import Combine
 
 enum AppleMusicSource {
     private static var urlCache: [String: URL] = [:]
+    private static var cachedAppIconURL: URL?
+    private static var didResolveAppIcon = false
+
+    private struct AppStoreLookupResponse: Decodable {
+        let results: [AppStoreAppResult]
+    }
+
+    private struct AppStoreAppResult: Decodable {
+        let artworkUrl512: String?
+        let artworkUrl100: String?
+    }
+
+    /// Returns the official Apple Music app icon from Apple's App Store lookup API.
+    /// The URL is cached for the lifetime of the app to avoid repeated lookups.
+    static func appIconURL() async -> URL? {
+        if didResolveAppIcon { return cachedAppIconURL }
+
+        // Apple Music's App Store numeric ID.
+        var components = URLComponents(string: "https://itunes.apple.com/lookup")!
+        components.queryItems = [
+            URLQueryItem(name: "id", value: "1108187390"),
+            URLQueryItem(name: "entity", value: "software")
+        ]
+
+        guard let lookupURL = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: lookupURL),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(AppStoreLookupResponse.self, from: data),
+              let result = decoded.results.first,
+              let artwork = result.artworkUrl512 ?? result.artworkUrl100,
+              let url = URL(string: artwork) else {
+            didResolveAppIcon = true
+            return nil
+        }
+
+        cachedAppIconURL = url
+        didResolveAppIcon = true
+        return url
+    }
 
     static func requestAccess() async -> Bool {
         await withCheckedContinuation { c in
@@ -43,32 +82,82 @@ enum AppleMusicSource {
         )
     }
 
+    private struct ITunesSearchResponse: Decodable {
+        let results: [ITunesTrackResult]
+    }
+
+    private struct ITunesTrackResult: Decodable {
+        let trackName: String?
+        let artistName: String?
+        let collectionName: String?
+        let artworkUrl100: String?
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) || CharacterSet.whitespaces.contains($0) }
+            .map(String.init)
+            .joined()
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+
     private static func fetchHostedArtworkURL(title: String, artist: String, album: String) async -> URL? {
-        let cacheKey = "\(artist)|\(album)|\(title)"
-        if let cached = urlCache[cacheKey] {
-            return cached
-        }
+        let cacheKey = "\(normalized(artist))|\(normalized(album))|\(normalized(title))"
+        if let cached = urlCache[cacheKey] { return cached }
 
-        let query = "\(artist) \(album != "Unknown Album" ? album : title)"
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let searchURL = URL(string: "https://itunes.apple.com/search?term=\(encoded)&entity=song&limit=1") else {
+        // Search by track + artist, not album alone. Album-only searches often return
+        // a different song or a similarly named release as the first result.
+        var components = URLComponents(string: "https://itunes.apple.com/search")!
+        components.queryItems = [
+            URLQueryItem(name: "term", value: "\(title) \(artist)"),
+            URLQueryItem(name: "entity", value: "song"),
+            URLQueryItem(name: "limit", value: "50")
+        ]
+        guard let searchURL = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: searchURL),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(ITunesSearchResponse.self, from: data) else {
             return nil
         }
 
-        guard let (data, _) = try? await URLSession.shared.data(from: searchURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let results = json["results"] as? [[String: Any]],
-              let first = results.first,
-              let artStr = first["artworkUrl100"] as? String else {
-            return nil
+        let wantedTitle = normalized(title)
+        let wantedArtist = normalized(artist)
+        let wantedAlbum = normalized(album)
+
+        // Reject candidates unless both track title and artist match. Among valid
+        // matches, prefer the exact album so deluxe/remaster/alternate releases do
+        // not win merely because the API happened to list them first.
+        let matches = decoded.results.compactMap { result -> (score: Int, url: URL)? in
+            guard let candidateTitle = result.trackName,
+                  let candidateArtist = result.artistName,
+                  let artwork = result.artworkUrl100,
+                  normalized(candidateTitle) == wantedTitle else { return nil }
+
+            let candidateArtistNormalized = normalized(candidateArtist)
+            let artistMatches = candidateArtistNormalized == wantedArtist ||
+                wantedArtist.contains(candidateArtistNormalized) ||
+                candidateArtistNormalized.contains(wantedArtist)
+            guard artistMatches else { return nil }
+
+            var score = 100
+            if !wantedAlbum.isEmpty, wantedAlbum != normalized("Unknown Album"),
+               let candidateAlbum = result.collectionName,
+               normalized(candidateAlbum) == wantedAlbum {
+                score += 50
+            }
+            let highResolution = artwork.replacingOccurrences(of: "100x100bb", with: "600x600bb")
+            guard let url = URL(string: highResolution) else { return nil }
+            return (score, url)
         }
 
-        let highResStr = artStr.replacingOccurrences(of: "100x100bb", with: "600x600bb")
-        if let finalURL = URL(string: highResStr) {
-            urlCache[cacheKey] = finalURL
-            return finalURL
+        guard let bestMatch = matches.max(by: { $0.score < $1.score }) else {
+            // Better to omit artwork than display an unrelated album cover.
+            return nil
         }
-        return nil
+        urlCache[cacheKey] = bestMatch.url
+        return bestMatch.url
     }
 }
 
