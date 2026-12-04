@@ -64,7 +64,8 @@ enum MusicSource: String, Codable {
     case spotify = "Spotify"
 }
 
-struct Track: Equatable {
+struct Track: Identifiable, Equatable {
+    let id = UUID()
     let title: String
     let artist: String
     let album: String
@@ -124,4 +125,18 @@ enum Keychain {
         ]
         SecItemDelete(query as CFDictionary)
     }
+}
+
+struct PresencePayload {
+    let applicationID: String
+    let name: String
+    let details: String
+    let state: String
+    let largeImage: String?
+    let largeText: String?
+    let smallImage: String?
+    let smallText: String?
+    let startTimestamp: Int?
+    let endTimestamp: Int?
+    let status: String
 }
