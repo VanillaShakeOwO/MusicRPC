@@ -44,6 +44,21 @@ struct RPCConfig: Codable {
     var spotifyAssetKey: String = "spotify"
 }
 
+struct RPCTheme: Identifiable, Hashable {
+    let id = UUID()
+    let name: String
+    let activityName: String
+    let details: String
+    let state: String
+    let largeText: String
+    
+    static let presets: [RPCTheme] = [
+        RPCTheme(name: "Minimalist", activityName: "Listening to Music", details: "{title}", state: "{artist}", largeText: "{album}"),
+        RPCTheme(name: "Gamer Vibe", activityName: "Vibing to {app}", details: "🎵 {title}", state: "👤 {artist}", largeText: "High Quality Audio"),
+        RPCTheme(name: "Detailed Streamer", activityName: "{app} Audio Stream", details: "{title} by {artist}", state: "Album: {album}", largeText: "Playing Live")
+    ]
+}
+
 enum MusicSource: String, Codable {
     case appleMusic = "Apple Music"
     case spotify = "Spotify"
@@ -62,19 +77,6 @@ struct Track: Identifiable, Equatable {
     let source: MusicSource
 }
 
-struct PresencePayload {
-    let applicationID: String
-    let name: String
-    let details: String
-    let state: String
-    let largeImage: String?
-    let largeText: String?
-    let smallImage: String?
-    let smallText: String?
-    let startTimestamp: Int?
-    let endTimestamp: Int?
-    let status: String
-}
 
 enum Keychain {
     static func set(_ value: String, for key: String) {
@@ -110,4 +112,18 @@ enum Keychain {
         ]
         SecItemDelete(query as CFDictionary)
     }
+}
+
+struct PresencePayload {
+    let applicationID: String
+    let name: String
+    let details: String
+    let state: String
+    let largeImage: String?
+    let largeText: String?
+    let smallImage: String?
+    let smallText: String?
+    let startTimestamp: Int?
+    let endTimestamp: Int?
+    let status: String
 }
