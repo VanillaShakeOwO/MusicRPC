@@ -5,9 +5,8 @@ import MusicKit
 enum AppleMusicSource {
     @MainActor
     static func current() async -> Track? {
-        let player = SystemMusicPlayer.shared
-        guard player.playbackState == .playing,
-              let entry = player.queue.currentEntry,
+        let player = ApplicationMusicPlayer.shared
+        guard let entry = player.queue.currentEntry,
               let song = entry.item else {
             return nil
         }
@@ -17,6 +16,7 @@ enum AppleMusicSource {
         let album = song.albumTitle ?? ""
         let durationMs = Int((song.duration ?? 0) * 1000)
         let positionMs = Int(player.playbackTime * 1000)
+        let isPlaying = (player.state.playbackStatus == .playing)
         
         var artworkURL: URL? = nil
         if let artwork = song.artwork {
@@ -34,7 +34,7 @@ enum AppleMusicSource {
             album: album,
             artworkURL: artworkURL,
             animatedArtworkURL: animatedArtworkURL,
-            isPlaying: true,
+            isPlaying: isPlaying,
             positionMs: positionMs,
             durationMs: durationMs,
             source: .appleMusic
