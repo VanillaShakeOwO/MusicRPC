@@ -13,7 +13,7 @@ struct ContentView: View {
                     SecureField("Discord User Token", text: $discordToken)
                         .textContentType(.password)
                         .onChange(of: discordToken) { newValue in
-                            Keychain.set(newValue, for: "discord.token")
+                            Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\"", with: ""), for: "discord.token")
                         }
                     
                     HStack {
@@ -26,6 +26,13 @@ struct ContentView: View {
                             .foregroundColor(.secondary)
                     }
                     
+                    HStack {
+                        Text("Discord")
+                        Spacer()
+                        Text(engine.discordStatus).foregroundColor(.secondary)
+                    }
+                    Text(engine.statusMessage).font(.footnote).foregroundColor(.secondary)
+
                     Button(action: {
                         if engine.running {
                             engine.stop()
@@ -60,6 +67,7 @@ struct ContentView: View {
                         TextField("Spotify Client ID", text: $settings.config.spotifyClientID)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
+                        SpotifyRow(auth: engine.spotify, clientID: settings.config.spotifyClientID)
                     }
                 }
 
@@ -105,5 +113,20 @@ struct ContentView: View {
             }
             .navigationTitle("Music RPC")
         }
+    }
+}
+
+struct SpotifyRow: View {
+    @ObservedObject var auth: SpotifyAuth
+    let clientID: String
+
+    var body: some View {
+        if auth.loggedIn {
+            Button("Log out of Spotify", role: .destructive) { auth.logout() }
+        } else {
+            Button("Log in to Spotify") { Task { await auth.login(clientID: clientID) } }
+                .disabled(clientID.isEmpty)
+        }
+        if let e = auth.lastError { Text(e).font(.footnote).foregroundColor(.red) }
     }
 }

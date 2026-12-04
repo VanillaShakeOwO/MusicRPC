@@ -2,13 +2,13 @@ import SwiftUI
 
 @main
 struct MusicRPCApp: App {
-    @StateObject private var settings = SettingsStore()
+    @StateObject private var settings: SettingsStore
     @StateObject private var engine: RPCEngine
 
     init() {
-        let settingsStore = SettingsStore()
-        _settings = StateObject(wrappedValue: settingsStore)
-        _engine = StateObject(wrappedValue: RPCEngine(settings: settingsStore))
+        let store = SettingsStore()
+        _settings = StateObject(wrappedValue: store)
+        _engine = StateObject(wrappedValue: RPCEngine(settings: store))
     }
 
     var body: some Scene {

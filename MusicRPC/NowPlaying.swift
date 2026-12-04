@@ -5,6 +5,17 @@ import Combine
 enum AppleMusicSource {
     private static var urlCache: [String: URL] = [:]
 
+    static func requestAccess() async -> Bool {
+        await withCheckedContinuation { c in
+            MPMediaLibrary.requestAuthorization { c.resume(returning: $0 == .authorized) }
+        }
+    }
+
+    static var isDenied: Bool {
+        let s = MPMediaLibrary.authorizationStatus()
+        return s == .denied || s == .restricted
+    }
+
     static func current() async -> Track? {
         let player = MPMusicPlayerController.systemMusicPlayer
         guard let item = player.nowPlayingItem else { return nil }

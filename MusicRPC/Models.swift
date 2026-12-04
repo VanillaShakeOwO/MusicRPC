@@ -77,19 +77,6 @@ struct Track: Identifiable, Equatable {
     let source: MusicSource
 }
 
-public struct MusicRPCAttributes: Codable {
-    public struct ContentState: Codable, Hashable {
-        var trackTitle: String
-        var artistName: String
-        var isRunning: Bool
-    }
-    var appName: String = "Music RPC"
-}
-
-#if canImport(ActivityKit)
-import ActivityKit
-extension MusicRPCAttributes: ActivityAttributes {}
-#endif
 
 enum Keychain {
     static func set(_ value: String, for key: String) {
