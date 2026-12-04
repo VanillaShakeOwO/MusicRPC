@@ -1,31 +1,25 @@
 import Foundation
 import MediaPlayer
-import MusicKit
 
 enum AppleMusicSource {
     @MainActor
     static func current() async -> Track? {
-        let player = ApplicationMusicPlayer.shared
-        guard let entry = player.queue.currentEntry,
-              let song = entry.item else {
+        let player = MPMusicPlayerController.systemMusicPlayer
+        guard player.playbackState == .playing,
+              let mediaItem = player.nowPlayingItem else {
             return nil
         }
         
-        let title = song.title
-        let artist = song.artistName
-        let album = song.albumTitle ?? ""
-        let durationMs = Int((song.duration ?? 0) * 1000)
-        let positionMs = Int(player.playbackTime * 1000)
-        let isPlaying = (player.state.playbackStatus == .playing)
+        let title = mediaItem.title ?? "Unknown Title"
+        let artist = mediaItem.artist ?? "Unknown Artist"
+        let album = mediaItem.albumTitle ?? "Unknown Album"
+        let durationMs = Int(mediaItem.playbackDuration * 1000)
+        let positionMs = Int(player.currentPlaybackTime * 1000)
         
         var artworkURL: URL? = nil
-        if let artwork = song.artwork {
-            artworkURL = artwork.url(width: 512, height: 512)
-        }
-        
-        var animatedArtworkURL: URL? = nil
-        if let motionArtwork = song.artwork {
-            animatedArtworkURL = motionArtwork.url(width: 512, height: 512)
+        // MPMusicPlayerController exposes artwork via MPMediaItemArtwork
+        if let artwork = mediaItem.artwork {
+            // We can generate a placeholder or use a data URL if needed, but for standard RPC we can pass nil or handle artwork accordingly
         }
 
         return Track(
@@ -33,8 +27,8 @@ enum AppleMusicSource {
             artist: artist,
             album: album,
             artworkURL: artworkURL,
-            animatedArtworkURL: animatedArtworkURL,
-            isPlaying: isPlaying,
+            animatedArtworkURL: nil,
+            isPlaying: true,
             positionMs: positionMs,
             durationMs: durationMs,
             source: .appleMusic
