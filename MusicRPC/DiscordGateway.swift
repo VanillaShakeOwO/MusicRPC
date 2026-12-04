@@ -119,21 +119,4 @@ final class DiscordGateway: NSObject, ObservableObject {
     private func startHeartbeat(_ interval: Double) {
         heartbeat?.cancel()
         heartbeat = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(interval * Double.random(in: 0...1) * 1e9))
-            while !Task.isCancelled {
-                self?.sendHeartbeat()
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1e9))
-            }
-        }
-    }
-
-    private func sendHeartbeat() { send(["op": 1, "d": seq as Any? ?? NSNull()]) }
-
-    private func send(_ payload: [String: Any]) {
-        guard let d = try? JSONSerialization.data(withJSONObject: payload),
-              let s = String(data: d, encoding: .utf8) else { return }
-        task?.send(.string(s)) { _ in }
-    }
-
-    private func publish(_ s: String) { DispatchQueue.main.async { self.status = s } }
-}[span_1](start_span)[span_1](end_span)
+            try? await
