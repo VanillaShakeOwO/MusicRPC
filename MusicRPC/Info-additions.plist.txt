@@ -1,13 +1,2 @@
-Add these to Info.plist (Target > Info):
-
 <key>NSAppleMusicUsageDescription</key>
-<string>Needed to read the song playing in Apple Music.</string>
-
-<key>UIBackgroundModes</key>
-<array><string>audio</string></array>
-
-<key>CFBundleURLTypes</key>
-<array><dict>
-  <key>CFBundleURLSchemes</key>
-  <array><string>musicrpc</string></array>
-</dict></array>
+<string>MusicRPC needs access to Apple Music to display your currently playing tracks on Discord.</string>

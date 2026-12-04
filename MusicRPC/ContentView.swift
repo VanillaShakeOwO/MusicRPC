@@ -1,132 +1,63 @@
 import SwiftUI
-import MediaPlayer
 
 struct ContentView: View {
-    @ObservedObject var settings: SettingsStore
-    @ObservedObject var engine: RPCEngine
-    @State private var discordToken: String = Keychain.get("discord.token") ?? ""
+    @EnvironmentObject var settings: SettingsStore
+    @StateObject private var engine: RPCEngine
+    @State private var discordToken = ""
+    @State private var isEditingToken = false
+
+    init() {
+        _engine = StateObject(wrappedValue: RPCEngine(settings: SettingsStore()))
+    }
 
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("Discord Connection")) {
-                    SecureField("Discord User Token", text: $discordToken)
-                        .textContentType(.password)
-                        .onChange(of: discordToken) { newValue in
-                            Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\"", with: ""), for: "discord.token")
-                        }
-                    
-                    HStack {
-                        Text("RPC Status")
-                        Spacer()
-                        Circle()
-                            .fill(engine.running ? Color.green : Color.red)
-                            .frame(width: 10, height: 10)
-                        Text(engine.running ? "Running" : "Stopped")
-                            .foregroundColor(.secondary)
+                Section(header: Text("Discord Integration")) {
+                    SecureField("Discord Token", text: $discordToken)
+                    Button("Save Token") {
+                        Keychain.set(discordToken, for: "discord.token")
                     }
                     
-                    HStack {
-                        Text("Discord")
-                        Spacer()
-                        Text(engine.discordStatus).foregroundColor(.secondary)
-                    }
-                    Text(engine.statusMessage).font(.footnote).foregroundColor(.secondary)
-
-                    Button(action: {
-                        if engine.running {
-                            engine.stop()
-                        } else {
-                            engine.start()
-                        }
-                    }) {
-                        Text(engine.running ? "Stop Rich Presence" : "Start Rich Presence")
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .foregroundColor(engine.running ? .red : .accentColor)
-                    }
+                    Toggle("Enable RPC", isOn: $settings.config.enabled)
                 }
 
-                Section(header: Text("Music Sources")) {
-                    Toggle("Enable Rich Presence", isOn: $settings.config.enabled)
-                    
-                    Toggle("Show Apple Music", isOn: $settings.config.showAppleMusic)
-                        .onChange(of: settings.config.showAppleMusic) { on in
-                            if on {
-                                Task {
-                                    await withCheckedContinuation { continuation in
-                                        MPMediaLibrary.requestAuthorization { _ in
-                                            continuation.resume()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    
-                    Toggle("Show Spotify", isOn: $settings.config.showSpotify)
+                Section(header: Text("Sources")) {
+                    Toggle("Apple Music", isOn: $settings.config.showAppleMusic)
+                    Toggle("Spotify", isOn: $settings.config.showSpotify)
                     if settings.config.showSpotify {
                         TextField("Spotify Client ID", text: $settings.config.spotifyClientID)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        SpotifyRow(auth: engine.spotify, clientID: settings.config.spotifyClientID)
                     }
                 }
 
-                Section(header: Text("Discord Application")) {
+                Section(header: Text("Application & Appearance")) {
                     TextField("Discord Application ID", text: $settings.config.applicationID)
-                        .keyboardType(.numberPad)
-                    
-                    Picker("Presence Status", selection: $settings.config.status) {
-                        Text("Online").tag("online")
-                        Text("Idle").tag("idle")
-                        Text("Do Not Disturb").tag("dnd")
-                        Text("Invisible").tag("invisible")
-                    }
-                }
-
-                Section(header: Text("Templates & Customization")) {
                     TextField("Activity Name", text: $settings.config.activityName)
-                    TextField("Details Template", text: $settings.config.details)
-                    TextField("State Template", text: $settings.config.state)
-                    TextField("Large Image Text", text: $settings.config.largeText)
-                    TextField("Idle Text", text: $settings.config.idleText)
-                }
-
-                Section(header: Text("Display Options")) {
                     Toggle("Show Artwork", isOn: $settings.config.showArtwork)
                     Toggle("Show Timestamps", isOn: $settings.config.showTimestamps)
-                    Toggle("Show Small App Badge", isOn: $settings.config.showSmallBadge)
-                    if settings.config.showSmallBadge {
-                        TextField("Small Badge Text", text: $settings.config.smallBadgeText)
-                    }
                 }
 
-                Section(header: Text("Theme Presets")) {
-                    ForEach(RPCTheme.presets) { theme in
-                        Button(theme.name) {
-                            settings.config.activityName = theme.activityName
-                            settings.config.details = theme.details
-                            settings.config.state = theme.state
-                            settings.config.largeText = theme.largeText
+                Section(header: Text("Status")) {
+                    Text(engine.statusMessage)
+                        .foregroundColor(.secondary)
+                    
+                    if engine.running {
+                        Button("Stop RPC") {
+                            engine.stop()
                         }
+                        .foregroundColor(.red)
+                    } else {
+                        Button("Start RPC") {
+                            engine.start()
+                        }
+                        .foregroundColor(.accentColor)
                     }
                 }
             }
-            .navigationTitle("Music RPC")
+            .navigationTitle("MusicRPC")
+            .onAppear {
+                discordToken = Keychain.get("discord.token") ?? ""
+            }
         }
-    }
-}
-
-struct SpotifyRow: View {
-    @ObservedObject var auth: SpotifyAuth
-    let clientID: String
-
-    var body: some View {
-        if auth.loggedIn {
-            Button("Log out of Spotify", role: .destructive) { auth.logout() }
-        } else {
-            Button("Log in to Spotify") { Task { await auth.login(clientID: clientID) } }
-                .disabled(clientID.isEmpty)
-        }
-        if let e = auth.lastError { Text(e).font(.footnote).foregroundColor(.red) }
     }
 }
