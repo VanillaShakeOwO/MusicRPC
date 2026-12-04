@@ -31,6 +31,33 @@ final class DiscordGateway: NSObject, ObservableObject {
         publish("Disconnected")
     }
 
+    func updatePresence(_ payload: PresencePayload) {
+        var activity: [String: Any] = [
+            "name": payload.name,
+            "type": 0
+        ]
+        if !payload.details.isEmpty { activity["details"] = payload.details }
+        if !payload.state.isEmpty { activity["state"] = payload.state }
+
+        var timestamps: [String: Any] = [:]
+        if let start = payload.startTimestamp { timestamps["start"] = start }
+        if let end = payload.endTimestamp { timestamps["end"] = end }
+        if !timestamps.isEmpty { activity["timestamps"] = timestamps }
+
+        var assets: [String: Any] = [:]
+        if let largeImage = payload.largeImage { assets["large_image"] = largeImage }
+        if let largeText = payload.largeText { assets["large_text"] = largeText }
+        if let smallImage = payload.smallImage { assets["small_image"] = smallImage }
+        if let smallText = payload.smallText { assets["small_text"] = smallText }
+        if !assets.isEmpty { activity["assets"] = assets }
+
+        setPresence(activities: [activity], status: payload.status)
+    }
+
+    func clearPresence(status: String) {
+        setPresence(activities: [], status: status)
+    }
+
     func setPresence(activities: [[String: Any]], status: String) {
         lastPresence = Self.presence(activities: activities, status: status)
         send(["op": 3, "d": lastPresence])
@@ -109,4 +136,4 @@ final class DiscordGateway: NSObject, ObservableObject {
     }
 
     private func publish(_ s: String) { DispatchQueue.main.async { self.status = s } }
-}
+}[span_1](start_span)[span_1](end_span)
