@@ -116,8 +116,7 @@ final class RPCEngine: ObservableObject {
     }
 
     private func requestTypeFix(_ request: URLRequest) -> URLRequest {
-        var mutableRequest = request
-        return mutableRequest
+        return request
     }
 
     private func externalAsset(_ url: URL, appID: String) async -> String? {
