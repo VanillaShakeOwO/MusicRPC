@@ -76,7 +76,7 @@ enum AppleMusicSource {
         let positionMs = Int(player.currentPlaybackTime * 1000)
         let isPlaying = player.playbackState == .playing
         
-        let artworkURL = await fetchHostedArtworkURL(title: title, artist: artist, album: album)
+        let artworkURL = await fetchHostedArtworkURL(title: title, artist: artist, album: album, albumArtist: item.albumArtist)
         let animatedArtworkURL: URL? = nil
         
         return Track(
@@ -114,64 +114,100 @@ enum AppleMusicSource {
             .joined(separator: " ")
     }
 
-    private static func fetchHostedArtworkURL(title: String, artist: String, album: String) async -> URL? {
+    /// Title/album without "(feat. X)", "[Deluxe]" or "- Remastered 2011" style suffixes.
+    private static func core(_ value: String) -> String {
+        var s = value.replacingOccurrences(of: "\\s*[\\(\\[][^\\)\\]]*[\\)\\]]", with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\s+-\\s+.*$", with: "", options: .regularExpression)
+        return normalized(s)
+    }
+
+    /// Returns nil when the request itself failed (so the caller can tell "network problem" from "no match").
+    private static func search(term: String, entity: String) async -> [ITunesTrackResult]? {
+        var components = URLComponents(string: "https://itunes.apple.com/search")!
+        components.queryItems = [
+            URLQueryItem(name: "term", value: term),
+            URLQueryItem(name: "entity", value: entity),
+            URLQueryItem(name: "limit", value: "50")
+        ]
+        guard let url = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(ITunesSearchResponse.self, from: data) else { return nil }
+        return decoded.results
+    }
+
+    private static func fetchHostedArtworkURL(title: String, artist: String, album: String, albumArtist: String?) async -> URL? {
         let cacheKey = "\(normalized(artist))|\(normalized(album))|\(normalized(title))"
         if let cached = urlCache[cacheKey] { return cached }
         // A song with no reliable match is not searched again on every 5 s poll.
-        if let missed = missCache[cacheKey], Date().timeIntervalSince(missed) < 120 { return nil }
+        if let missed = missCache[cacheKey], Date().timeIntervalSince(missed) < 60 { return nil }
 
-        // Search by track + artist, not album alone. Album-only searches often return
-        // a different song or a similarly named release as the first result.
-        var components = URLComponents(string: "https://itunes.apple.com/search")!
-        components.queryItems = [
-            URLQueryItem(name: "term", value: "\(title) \(artist)"),
-            URLQueryItem(name: "entity", value: "song"),
-            URLQueryItem(name: "limit", value: "50")
-        ]
-        guard let searchURL = components.url,
-              let (data, response) = try? await URLSession.shared.data(from: searchURL),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let decoded = try? JSONDecoder().decode(ITunesSearchResponse.self, from: data) else {
-            return nil
+        let wantedArtists = [artist, albumArtist ?? ""].map(normalized).filter { !$0.isEmpty }
+        func artistMatches(_ candidate: String?) -> Bool {
+            guard let candidate else { return false }
+            let c = normalized(candidate)
+            guard !c.isEmpty else { return false }
+            return wantedArtists.contains { $0 == c || $0.contains(c) || c.contains($0) }
         }
 
         let wantedTitle = normalized(title)
-        let wantedArtist = normalized(artist)
+        let wantedTitleCore = core(title)
         let wantedAlbum = normalized(album)
+        let wantedAlbumCore = core(album)
+        let albumKnown = !wantedAlbum.isEmpty && wantedAlbum != normalized("Unknown Album")
 
-        // Reject candidates unless both track title and artist match. Among valid
-        // matches, prefer the exact album so deluxe/remaster/alternate releases do
-        // not win merely because the API happened to list them first.
-        let matches = decoded.results.compactMap { result -> (score: Int, url: URL)? in
-            guard let candidateTitle = result.trackName,
-                  let candidateArtist = result.artistName,
-                  let artwork = result.artworkUrl100,
-                  normalized(candidateTitle) == wantedTitle else { return nil }
+        func hi(_ s: String?) -> URL? {
+            guard let s else { return nil }
+            return URL(string: s.replacingOccurrences(of: "100x100bb", with: "600x600bb"))
+        }
 
-            let candidateArtistNormalized = normalized(candidateArtist)
-            let artistMatches = candidateArtistNormalized == wantedArtist ||
-                wantedArtist.contains(candidateArtistNormalized) ||
-                candidateArtistNormalized.contains(wantedArtist)
-            guard artistMatches else { return nil }
+        var answered = false   // did at least one search return a real answer?
 
-            var score = 100
-            if !wantedAlbum.isEmpty, wantedAlbum != normalized("Unknown Album"),
-               let candidateAlbum = result.collectionName,
-               normalized(candidateAlbum) == wantedAlbum {
-                score += 50
+        // Pass 1: search by track + artist (album-only searches often return a different release first).
+        // Both the artist and the title must match. Among valid matches the exact album wins, so
+        // deluxe/remaster/alternate releases don't win just because the API listed them first.
+        if let results = await search(term: "\(title) \(artist)", entity: "song") {
+            answered = true
+            let matches = results.compactMap { r -> (score: Int, url: URL)? in
+                guard let candidateTitle = r.trackName, artistMatches(r.artistName), let url = hi(r.artworkUrl100) else { return nil }
+                let exactTitle = normalized(candidateTitle) == wantedTitle
+                let coreTitle = core(candidateTitle) == wantedTitleCore
+                let albumExact = albumKnown && r.collectionName.map(normalized) == wantedAlbum
+                let albumCore = albumKnown && r.collectionName.map(core) == wantedAlbumCore
+                // "Song (feat. X)" vs "Song" is accepted only when the album also matches,
+                // so a live or alternate version's cover is never used for the studio track.
+                guard exactTitle || (coreTitle && (albumExact || albumCore)) else { return nil }
+                var score = 100
+                if exactTitle { score += 10 }
+                if albumExact { score += 50 } else if albumCore { score += 20 }
+                return (score, url)
             }
-            let highResolution = artwork.replacingOccurrences(of: "100x100bb", with: "600x600bb")
-            guard let url = URL(string: highResolution) else { return nil }
-            return (score, url)
+            if let best = matches.max(by: { $0.score < $1.score }) {
+                urlCache[cacheKey] = best.url
+                return best.url
+            }
         }
 
-        guard let bestMatch = matches.max(by: { $0.score < $1.score }) else {
-            // Better to omit artwork than display an unrelated album cover.
-            missCache[cacheKey] = Date()
-            return nil
+        // Pass 2: the cover belongs to the album, so look the album up directly. Requires both the
+        // artist and the album name to match.
+        if albumKnown, let results = await search(term: "\(album) \(artist)", entity: "album") {
+            answered = true
+            let matches = results.compactMap { r -> (score: Int, url: URL)? in
+                guard let name = r.collectionName, artistMatches(r.artistName), let url = hi(r.artworkUrl100) else { return nil }
+                if normalized(name) == wantedAlbum { return (150, url) }
+                if core(name) == wantedAlbumCore { return (120, url) }
+                return nil
+            }
+            if let best = matches.max(by: { $0.score < $1.score }) {
+                urlCache[cacheKey] = best.url
+                return best.url
+            }
         }
-        urlCache[cacheKey] = bestMatch.url
-        return bestMatch.url
+
+        // Better to omit artwork than display an unrelated album cover.
+        // Only remember the miss if the service actually answered; a network error is retried next poll.
+        if answered { missCache[cacheKey] = Date() }
+        return nil
     }
 }
 

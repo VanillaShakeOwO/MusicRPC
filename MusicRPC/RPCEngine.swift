@@ -112,8 +112,10 @@ final class RPCEngine: ObservableObject {
 
         let large = await resolveLargeImage(track, c)
 
+        // Discord promotes the small image to the big slot when there is no large image, so the Apple Music
+        // icon would replace a missing album cover. Only send the badge when the cover itself is present.
         var smallKey: String?
-        if c.showSmallBadge {
+        if c.showSmallBadge, large.key != nil {
             if track.source == .appleMusic {
                 // Fetch Apple's official Music app icon and register it as an
                 // external Discord asset so it can be used as the small RPC image.
