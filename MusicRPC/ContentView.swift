@@ -1,56 +1,276 @@
 import SwiftUI
+import UIKit
 import MediaPlayer
 
 struct ContentView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
+    @StateObject private var tinter = ArtworkTinter()
+    @State private var tab = 0
     @State private var discordToken: String = Keychain.get("discord.token") ?? ""
     @State private var githubToken: String = Keychain.get("github.token") ?? ""
+    @State private var stamp = Date()
 
     var body: some View {
-        NavigationView {
+        TabView(selection: $tab) {
+            LiveTab(settings: settings, engine: engine, tinter: tinter,
+                    hasToken: !discordToken.trimmingCharacters(in: .whitespaces).isEmpty,
+                    stamp: stamp, goToConnections: { tab = 2 })
+                .tag(0)
+                .tabItem { Label("Live", systemImage: "dot.radiowaves.left.and.right") }
+
+            StyleTab(settings: settings, engine: engine, tinter: tinter,
+                     githubToken: $githubToken, stamp: stamp)
+                .tag(1)
+                .tabItem { Label("Style", systemImage: "paintpalette") }
+
+            ConnectionsTab(settings: settings, engine: engine, tinter: tinter, discordToken: $discordToken)
+                .tag(2)
+                .tabItem { Label("Connections", systemImage: "link") }
+        }
+        .tint(tinter.glow)
+        .preferredColorScheme(.dark)
+        .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+        .task(id: engine.currentTrack?.artworkURL) {
+            await tinter.update(for: engine.currentTrack?.artworkURL)
+        }
+        .onChange(of: engine.currentTrack) { _ in stamp = Date() }
+    }
+}
+
+// MARK: - Live
+
+private struct LiveTab: View {
+    @ObservedObject var settings: SettingsStore
+    @ObservedObject var engine: RPCEngine
+    @ObservedObject var tinter: ArtworkTinter
+    let hasToken: Bool
+    let stamp: Date
+    let goToConnections: () -> Void
+
+    private var isLive: Bool { engine.running && engine.discordStatus == "Connected" }
+
+    var body: some View {
+        ZStack {
+            StageBackground(glow: tinter.glow)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            OnAirDot(live: isLive)
+                            Text(engine.discordStatus)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(engine.running ? "Sharing your music" : "Not sharing yet")
+                            .font(Theme.title(34))
+                        Text(engine.running ? engine.statusMessage : "Start sharing to show what you're playing on Discord.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 12)
+
+                    PresencePreviewCard(config: settings.config, track: engine.currentTrack, stamp: stamp)
+
+                    VStack(spacing: 12) {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            if engine.running { engine.stop() } else { engine.start() }
+                        } label: {
+                            Text(engine.running ? "Stop sharing" : "Start sharing")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 54)
+                        }
+                        .buttonStyle(PillButtonStyle(filled: !engine.running))
+
+                        if !hasToken && !engine.running {
+                            Button {
+                                goToConnections()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("Add your Discord token to begin")
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                }
+                                .font(.subheadline)
+                            }
+                        }
+                    }
+
+                    if !engine.artworkStatus.isEmpty {
+                        Text(engine.artworkStatus)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 32)
+            }
+        }
+    }
+}
+
+// MARK: - Style
+
+private struct StyleTab: View {
+    @ObservedObject var settings: SettingsStore
+    @ObservedObject var engine: RPCEngine
+    @ObservedObject var tinter: ArtworkTinter
+    @Binding var githubToken: String
+    let stamp: Date
+
+    var body: some View {
+        NavigationStack {
             Form {
-                Section(header: Text("Discord Connection")) {
-                    SecureField("Discord User Token", text: $discordToken)
+                Section {
+                    PresencePreviewCard(config: settings.config, track: engine.currentTrack, stamp: stamp)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
+
+                Section {
+                    TextField("Activity name", text: $settings.config.activityName)
+                    TextField("Line 1", text: $settings.config.details)
+                    TextField("Line 2", text: $settings.config.state)
+                    TextField("Cover hover text", text: $settings.config.largeText)
+                    TextField("Idle text", text: $settings.config.idleText)
+                } header: {
+                    sectionTitle("Text")
+                } footer: {
+                    Text("Use {title}, {artist}, {album} and {app}. The preview above updates as you type.")
+                }
+                .listRowBackground(Theme.rowFill)
+
+                Section {
+                    Toggle("Show artwork", isOn: $settings.config.showArtwork)
+                    Toggle("Show progress bar", isOn: $settings.config.showTimestamps)
+                    Toggle("Show app badge", isOn: $settings.config.showSmallBadge)
+                    if settings.config.showSmallBadge {
+                        TextField("Badge text", text: $settings.config.smallBadgeText)
+                    }
+                } header: {
+                    sectionTitle("Display")
+                }
+                .listRowBackground(Theme.rowFill)
+
+                Section {
+                    ForEach(RPCTheme.presets) { preset in
+                        Button {
+                            settings.config.activityName = preset.activityName
+                            settings.config.details = preset.details
+                            settings.config.state = preset.state
+                            settings.config.largeText = preset.largeText
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(preset.name).foregroundStyle(Theme.ink)
+                                Text("\(preset.details)  \(preset.state)")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                } header: {
+                    sectionTitle("Presets")
+                } footer: {
+                    Text("A preset replaces the four text fields above.")
+                }
+                .listRowBackground(Theme.rowFill)
+
+                animatedSection
+            }
+            .scrollContentBackground(.hidden)
+            .background(StageBackground(glow: tinter.glow))
+            .navigationTitle("Style")
+        }
+    }
+
+    private var animatedSection: some View {
+        Section {
+            Toggle("Enable animated artwork", isOn: $settings.config.animatedArtworkEnabled)
+            TextField("Animated artwork URL", text: $settings.config.animatedArtworkURL)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Clear URL", role: .destructive) {
+                settings.config.animatedArtworkURL = ""
+            }
+            .disabled(settings.config.animatedArtworkURL.isEmpty)
+            Toggle("Fall back to static artwork", isOn: $settings.config.animatedArtworkFallbackToStatic)
+            Toggle("Auto-create from Apple Music", isOn: $settings.config.motionAutoEnabled)
+            if settings.config.motionAutoEnabled {
+                TextField("GitHub repo (owner/repo)", text: $settings.config.githubRepo)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("GitHub token", text: $githubToken)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onChange(of: githubToken) { newValue in
+                        Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), for: "github.token")
+                    }
+                TextField("Branch", text: $settings.config.githubBranch)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Folder", text: $settings.config.githubFolder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Motion artwork API", text: $settings.config.motionAPIBase)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Text("For Apple Music songs the app fetches Apple's motion artwork, converts it to a GIF on this phone (about 30 seconds, keep the app open), uploads it to your public GitHub repo, then uses it. Use a fine-grained token limited to that repo with Contents: read and write. The static cover shows until the GIF is ready.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Forget auto-created artwork", role: .destructive) {
+                    engine.clearMotionCache()
+                }
+            }
+        } header: {
+            sectionTitle("Animated artwork")
+        } footer: {
+            Text("The URL must point to an animated GIF, WebP or AVIF over HTTPS. {title}, {artist} and {album} are replaced with the current song (URL-encoded), for example https://example.com/artwork/{artist}/{album}.gif. Needs your Discord Application ID.")
+        }
+        .listRowBackground(Theme.rowFill)
+    }
+}
+
+// MARK: - Connections
+
+private struct ConnectionsTab: View {
+    @ObservedObject var settings: SettingsStore
+    @ObservedObject var engine: RPCEngine
+    @ObservedObject var tinter: ArtworkTinter
+    @Binding var discordToken: String
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("Discord token", text: $discordToken)
                         .textContentType(.password)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         .onChange(of: discordToken) { newValue in
                             Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\"", with: ""), for: "discord.token")
                         }
-                    
-                    HStack {
-                        Text("RPC Status")
-                        Spacer()
-                        Circle()
-                            .fill(engine.running ? Color.green : Color.red)
-                            .frame(width: 10, height: 10)
-                        Text(engine.running ? "Running" : "Stopped")
-                            .foregroundColor(.secondary)
+                    TextField("Application ID", text: $settings.config.applicationID)
+                        .keyboardType(.numberPad)
+                    Picker("Presence status", selection: $settings.config.status) {
+                        Text("Online").tag("online")
+                        Text("Idle").tag("idle")
+                        Text("Do Not Disturb").tag("dnd")
+                        Text("Invisible").tag("invisible")
                     }
-                    
-                    HStack {
-                        Text("Discord")
-                        Spacer()
-                        Text(engine.discordStatus).foregroundColor(.secondary)
-                    }
-                    Text(engine.statusMessage).font(.footnote).foregroundColor(.secondary)
-
-                    Button(action: {
-                        if engine.running {
-                            engine.stop()
-                        } else {
-                            engine.start()
-                        }
-                    }) {
-                        Text(engine.running ? "Stop Rich Presence" : "Start Rich Presence")
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .foregroundColor(engine.running ? .red : .accentColor)
-                    }
+                } header: {
+                    sectionTitle("Discord")
+                } footer: {
+                    Text("The token is stored in this phone's Keychain. Using a user token can get an account flagged, so consider an alternate account. Album artwork needs the Application ID of a free app from the Discord developer portal. Stop and start sharing after changing the token.")
                 }
+                .listRowBackground(Theme.rowFill)
 
-                Section(header: Text("Music Sources")) {
-                    Toggle("Enable Rich Presence", isOn: $settings.config.enabled)
-                    
-                    Toggle("Show Apple Music", isOn: $settings.config.showAppleMusic)
+                Section {
+                    Toggle("Share presence", isOn: $settings.config.enabled)
+                    Toggle("Apple Music", isOn: $settings.config.showAppleMusic)
                         .onChange(of: settings.config.showAppleMusic) { on in
                             if on {
                                 Task {
@@ -62,105 +282,31 @@ struct ContentView: View {
                                 }
                             }
                         }
-                    
-                    Toggle("Show Spotify", isOn: $settings.config.showSpotify)
+                    Toggle("Spotify", isOn: $settings.config.showSpotify)
                     if settings.config.showSpotify {
                         TextField("Spotify Client ID", text: $settings.config.spotifyClientID)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                         SpotifyRow(auth: engine.spotify, clientID: settings.config.spotifyClientID)
                     }
+                } header: {
+                    sectionTitle("Music sources")
+                } footer: {
+                    Text("Apple Music is read from the Music app. Spotify needs a Client ID from your Spotify developer app, with musicrpc://spotify added as a redirect URI.")
                 }
-
-                Section(header: Text("Discord Application")) {
-                    TextField("Discord Application ID", text: $settings.config.applicationID)
-                        .keyboardType(.numberPad)
-                    
-                    Picker("Presence Status", selection: $settings.config.status) {
-                        Text("Online").tag("online")
-                        Text("Idle").tag("idle")
-                        Text("Do Not Disturb").tag("dnd")
-                        Text("Invisible").tag("invisible")
-                    }
-                }
-
-                Section(header: Text("Templates & Customization")) {
-                    TextField("Activity Name", text: $settings.config.activityName)
-                    TextField("Details Template", text: $settings.config.details)
-                    TextField("State Template", text: $settings.config.state)
-                    TextField("Large Image Text", text: $settings.config.largeText)
-                    TextField("Idle Text", text: $settings.config.idleText)
-                }
-
-                Section(header: Text("Display Options")) {
-                    Toggle("Show Artwork", isOn: $settings.config.showArtwork)
-                    Toggle("Show Timestamps", isOn: $settings.config.showTimestamps)
-                    Toggle("Show Small App Badge", isOn: $settings.config.showSmallBadge)
-                    if settings.config.showSmallBadge {
-                        TextField("Small Badge Text", text: $settings.config.smallBadgeText)
-                    }
-                }
-
-                Section(
-                    header: Text("Animated Album Artwork"),
-                    footer: Text("The URL must point to an animated GIF, WebP or AVIF served over HTTPS. {title}, {artist} and {album} are replaced with the current song (URL-encoded). Example: https://example.com/artwork/{artist}/{album}.gif\n\nRequires a Discord Application ID. Apple Music's own Motion Artwork cannot be read through public iOS APIs, so you supply the URL.")
-                ) {
-                    Toggle("Enable Animated Artwork", isOn: $settings.config.animatedArtworkEnabled)
-                    TextField("Animated Artwork URL", text: $settings.config.animatedArtworkURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Clear URL", role: .destructive) {
-                        settings.config.animatedArtworkURL = ""
-                    }
-                    .disabled(settings.config.animatedArtworkURL.isEmpty)
-                    Toggle("Fall Back to Static Artwork", isOn: $settings.config.animatedArtworkFallbackToStatic)
-                    Toggle("Auto-Create from Apple Music", isOn: $settings.config.motionAutoEnabled)
-                    if settings.config.motionAutoEnabled {
-                        TextField("GitHub repo (owner/repo)", text: $settings.config.githubRepo)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("GitHub token", text: $githubToken)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .onChange(of: githubToken) { newValue in
-                                Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), for: "github.token")
-                            }
-                        TextField("Branch", text: $settings.config.githubBranch)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        TextField("Folder", text: $settings.config.githubFolder)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        TextField("Motion artwork API", text: $settings.config.motionAPIBase)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Text("For Apple Music songs the app fetches Apple's motion artwork, converts it to a GIF on this phone (about 30 seconds, keep the app open), uploads it to your PUBLIC GitHub repo, then uses it. Use a fine-grained token limited to that repo with Contents: read and write. The static cover shows until the GIF is ready.")
-                            .font(.footnote).foregroundColor(.secondary)
-                        Button("Forget Auto-Created Artwork", role: .destructive) {
-                            engine.clearMotionCache()
-                        }
-                    }
-                    if !engine.artworkStatus.isEmpty {
-                        Text(engine.artworkStatus).font(.footnote).foregroundColor(.secondary)
-                    }
-                }
-
-                Section(header: Text("Theme Presets")) {
-                    ForEach(RPCTheme.presets) { theme in
-                        Button(theme.name) {
-                            settings.config.activityName = theme.activityName
-                            settings.config.details = theme.details
-                            settings.config.state = theme.state
-                            settings.config.largeText = theme.largeText
-                        }
-                    }
-                }
+                .listRowBackground(Theme.rowFill)
             }
-            .navigationTitle("Music RPC")
+            .scrollContentBackground(.hidden)
+            .background(StageBackground(glow: tinter.glow))
+            .navigationTitle("Connections")
         }
     }
+}
+
+// MARK: - Shared
+
+private func sectionTitle(_ text: String) -> some View {
+    Text(text).textCase(nil)
 }
 
 struct SpotifyRow: View {
