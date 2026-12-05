@@ -42,6 +42,49 @@ struct RPCConfig: Codable {
     var smallBadgeText: String = "{app}"
     var appleMusicAssetKey: String = "apple_music"
     var spotifyAssetKey: String = "spotify"
+
+    // Animated album artwork (user-supplied HTTPS URL to a GIF / WebP / AVIF)
+    var animatedArtworkEnabled: Bool = false
+    var animatedArtworkURL: String = ""
+    var animatedArtworkFallbackToStatic: Bool = true
+
+    init() {}
+
+    // Every key is optional when decoding, so settings saved by older versions of the app
+    // (which don't have the newer keys) keep loading instead of resetting to defaults.
+    enum CodingKeys: String, CodingKey {
+        case enabled, showAppleMusic, showSpotify, spotifyClientID, applicationID, status
+        case activityName, details, state, largeText, idleText
+        case showArtwork, showTimestamps, showSmallBadge, smallBadgeText, appleMusicAssetKey, spotifyAssetKey
+        case animatedArtworkEnabled, animatedArtworkURL, animatedArtworkFallbackToStatic
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = RPCConfig.defaults
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        showAppleMusic = try c.decodeIfPresent(Bool.self, forKey: .showAppleMusic) ?? d.showAppleMusic
+        showSpotify = try c.decodeIfPresent(Bool.self, forKey: .showSpotify) ?? d.showSpotify
+        spotifyClientID = try c.decodeIfPresent(String.self, forKey: .spotifyClientID) ?? d.spotifyClientID
+        applicationID = try c.decodeIfPresent(String.self, forKey: .applicationID) ?? d.applicationID
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? d.status
+        activityName = try c.decodeIfPresent(String.self, forKey: .activityName) ?? d.activityName
+        details = try c.decodeIfPresent(String.self, forKey: .details) ?? d.details
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? d.state
+        largeText = try c.decodeIfPresent(String.self, forKey: .largeText) ?? d.largeText
+        idleText = try c.decodeIfPresent(String.self, forKey: .idleText) ?? d.idleText
+        showArtwork = try c.decodeIfPresent(Bool.self, forKey: .showArtwork) ?? d.showArtwork
+        showTimestamps = try c.decodeIfPresent(Bool.self, forKey: .showTimestamps) ?? d.showTimestamps
+        showSmallBadge = try c.decodeIfPresent(Bool.self, forKey: .showSmallBadge) ?? d.showSmallBadge
+        smallBadgeText = try c.decodeIfPresent(String.self, forKey: .smallBadgeText) ?? d.smallBadgeText
+        appleMusicAssetKey = try c.decodeIfPresent(String.self, forKey: .appleMusicAssetKey) ?? d.appleMusicAssetKey
+        spotifyAssetKey = try c.decodeIfPresent(String.self, forKey: .spotifyAssetKey) ?? d.spotifyAssetKey
+        animatedArtworkEnabled = try c.decodeIfPresent(Bool.self, forKey: .animatedArtworkEnabled) ?? d.animatedArtworkEnabled
+        animatedArtworkURL = try c.decodeIfPresent(String.self, forKey: .animatedArtworkURL) ?? d.animatedArtworkURL
+        animatedArtworkFallbackToStatic = try c.decodeIfPresent(Bool.self, forKey: .animatedArtworkFallbackToStatic) ?? d.animatedArtworkFallbackToStatic
+    }
+
+    private static let defaults = RPCConfig()
 }
 
 struct RPCTheme: Identifiable, Hashable {

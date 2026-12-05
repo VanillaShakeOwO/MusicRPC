@@ -100,6 +100,25 @@ struct ContentView: View {
                     }
                 }
 
+                Section(
+                    header: Text("Animated Album Artwork"),
+                    footer: Text("The URL must point to an animated GIF, WebP or AVIF served over HTTPS. {title}, {artist} and {album} are replaced with the current song (URL-encoded). Example: https://example.com/artwork/{artist}/{album}.gif\n\nRequires a Discord Application ID. Apple Music's own Motion Artwork cannot be read through public iOS APIs, so you supply the URL.")
+                ) {
+                    Toggle("Enable Animated Artwork", isOn: $settings.config.animatedArtworkEnabled)
+                    TextField("Animated Artwork URL", text: $settings.config.animatedArtworkURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Clear URL", role: .destructive) {
+                        settings.config.animatedArtworkURL = ""
+                    }
+                    .disabled(settings.config.animatedArtworkURL.isEmpty)
+                    Toggle("Fall Back to Static Artwork", isOn: $settings.config.animatedArtworkFallbackToStatic)
+                    if !engine.artworkStatus.isEmpty {
+                        Text(engine.artworkStatus).font(.footnote).foregroundColor(.secondary)
+                    }
+                }
+
                 Section(header: Text("Theme Presets")) {
                     ForEach(RPCTheme.presets) { theme in
                         Button(theme.name) {

@@ -8,6 +8,7 @@ final class RPCEngine: ObservableObject {
     @Published var currentTrack: Track?
     @Published var statusMessage = "Stopped"
     @Published var discordStatus = "Disconnected"
+    @Published var artworkStatus = ""
 
     let spotify = SpotifyAuth()
     private let settings: SettingsStore
@@ -17,6 +18,8 @@ final class RPCEngine: ObservableObject {
     private let keepAlive = SilentAudio()
     private var lastSignature: String?
     private var lastStartMs = 0
+    private var artworkRetryAt: Date?
+    private let animatedValidator = AnimatedArtworkValidator()
     private var cancellables = Set<AnyCancellable>()
 
     private var token: String {
@@ -63,6 +66,8 @@ final class RPCEngine: ObservableObject {
         gateway.disconnect()
         currentTrack = nil
         lastSignature = nil
+        artworkRetryAt = nil
+        artworkStatus = ""
         statusMessage = "Stopped"
     }
 
@@ -96,22 +101,22 @@ final class RPCEngine: ObservableObject {
         let startMs = nowMs - track.positionMs
 
         // Only talk to Discord when the song, the settings, or the playback position (a seek) changed.
-        let sig = "\(track.source.rawValue)|\(track.title)|\(track.artist)|\(track.album)|\(c)"
-        if sig == lastSignature, abs(startMs - lastStartMs) < 4000 { return }
+        // The static artwork URL is part of the signature so presence is refreshed as soon as a
+        // lookup that failed earlier succeeds. A failed Discord asset upload is retried after 30 s.
+        let sig = "\(track.source.rawValue)|\(track.title)|\(track.artist)|\(track.album)|\(track.artworkURL?.absoluteString ?? "-")|\(c)"
+        let retryDue = artworkRetryAt.map { Date() >= $0 } ?? false
+        if sig == lastSignature, abs(startMs - lastStartMs) < 4000, !retryDue { return }
         lastSignature = sig
         lastStartMs = startMs
 
-        var largeImageKey: String?
-        if c.showArtwork, let artURL = track.artworkURL, !c.applicationID.isEmpty {
-            largeImageKey = await externalAsset(artURL, appID: c.applicationID)
-        }
+        let large = await resolveLargeImage(track, c)
 
         var smallKey: String?
         if c.showSmallBadge {
             if track.source == .appleMusic {
                 // Fetch Apple's official Music app icon and register it as an
                 // external Discord asset so it can be used as the small RPC image.
-                if let appIconURL = await AppleMusicSource.appIconURL() {
+                if !c.applicationID.isEmpty, let appIconURL = await AppleMusicSource.appIconURL() {
                     smallKey = await externalAsset(appIconURL, appID: c.applicationID)
                 }
                 // Keep the user's configured asset key as a fallback if Apple's
@@ -129,7 +134,7 @@ final class RPCEngine: ObservableObject {
             name: c.activityName.isEmpty ? "Music" : format(c.activityName, track),
             details: format(c.details, track),
             state: format(c.state, track),
-            largeImage: largeImageKey,
+            largeImage: large.key,
             largeText: format(c.largeText, track),
             smallImage: smallKey,
             smallText: c.showSmallBadge ? format(c.smallBadgeText, track) : nil,
@@ -137,7 +142,62 @@ final class RPCEngine: ObservableObject {
             endTimestamp: c.showTimestamps && track.durationMs > 0 ? startMs + track.durationMs : nil,
             status: c.status
         )
+
+        // The song may have changed, or the user may have pressed Stop, while we were awaiting the network.
+        guard running, !Task.isCancelled else { return }
+        artworkRetryAt = large.retry ? Date().addingTimeInterval(30) : nil
         gateway.updatePresence(payload)
+    }
+
+    /// Picks the large image: animated artwork if enabled and usable, otherwise the static album art.
+    /// Nothing is carried over from the previous song; this runs from scratch for every new payload.
+    private func resolveLargeImage(_ track: Track, _ c: RPCConfig) async -> (key: String?, retry: Bool) {
+        guard c.showArtwork, !c.applicationID.isEmpty else {
+            artworkStatus = c.showArtwork ? "Artwork needs a Discord Application ID" : ""
+            return (nil, false)
+        }
+
+        var animatedAttempted = false
+        var animatedNote = ""
+        if c.animatedArtworkEnabled {
+            if let url = AnimatedArtworkURL.build(template: c.animatedArtworkURL,
+                                                  title: track.title, artist: track.artist, album: track.album) {
+                animatedAttempted = true
+                let verdict = await animatedValidator.verdict(for: url)
+                if let format = verdict.format {
+                    if let key = await externalAsset(url, appID: c.applicationID) {
+                        artworkStatus = "Animated \(format.rawValue) artwork sent to Discord"
+                        return (key, false)
+                    }
+                    animatedNote = "Discord did not accept the animated URL"
+                } else {
+                    animatedNote = "Animated artwork unavailable: \(verdict.reason)"
+                }
+            } else if c.animatedArtworkURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                animatedNote = "Animated artwork: no URL set"
+            } else {
+                animatedNote = "Animated artwork: URL is invalid (HTTPS required) or song info is missing"
+            }
+        }
+
+        // Fall back to the static album artwork unless the user turned the fallback off
+        // for an animated URL that was configured but failed.
+        if animatedAttempted && !c.animatedArtworkFallbackToStatic {
+            artworkStatus = animatedNote + ". Static fallback is off, so no artwork is shown."
+            return (nil, false)
+        }
+
+        let suffix = animatedNote.isEmpty ? "" : animatedNote + ". "
+        guard let staticURL = track.artworkURL else {
+            artworkStatus = suffix + "No matching static artwork found"
+            return (nil, false)
+        }
+        if let key = await externalAsset(staticURL, appID: c.applicationID) {
+            artworkStatus = suffix + "Using static artwork"
+            return (key, false)
+        }
+        artworkStatus = suffix + "Could not upload artwork to Discord, will retry"
+        return (nil, true)
     }
 
     private func sendClear(_ c: RPCConfig) {
@@ -169,6 +229,7 @@ final class RPCEngine: ObservableObject {
               let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]],
               let path = arr.first?["external_asset_path"] as? String else { return nil }
         let key = "mp:" + path
+        if assetCache.count > 500 { assetCache.removeAll() }
         assetCache[url] = key
         return key
     }

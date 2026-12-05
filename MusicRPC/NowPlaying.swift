@@ -2,8 +2,18 @@ import Foundation
 import MediaPlayer
 import Combine
 
+/// Where artwork comes from today:
+///  * Apple Music: the title/artist/album come from MPMusicPlayerController.systemMusicPlayer. The cover image
+///    is NOT taken from MPMediaItem.artwork (a local, static UIImage that Discord cannot fetch). Instead
+///    `fetchHostedArtworkURL` looks the song up on the iTunes Search API and returns a static 600x600 JPEG URL.
+///  * Spotify: the static album image URL from the Web API.
+/// Neither path returns animated artwork. `Track.animatedArtworkURL` is therefore always nil here; animated
+/// artwork comes from the user's own URL template (see AnimatedArtwork.swift). Apple Music's proprietary
+/// Motion Artwork is not exposed by MediaPlayer or MusicKit (MPMediaItemAnimatedArtwork is for apps that
+/// *provide* animated artwork for their own Now Playing card, not for reading Apple's).
 enum AppleMusicSource {
     private static var urlCache: [String: URL] = [:]
+    private static var missCache: [String: Date] = [:]
     private static var cachedAppIconURL: URL?
     private static var didResolveAppIcon = false
 
@@ -106,6 +116,8 @@ enum AppleMusicSource {
     private static func fetchHostedArtworkURL(title: String, artist: String, album: String) async -> URL? {
         let cacheKey = "\(normalized(artist))|\(normalized(album))|\(normalized(title))"
         if let cached = urlCache[cacheKey] { return cached }
+        // A song with no reliable match is not searched again on every 5 s poll.
+        if let missed = missCache[cacheKey], Date().timeIntervalSince(missed) < 120 { return nil }
 
         // Search by track + artist, not album alone. Album-only searches often return
         // a different song or a similarly named release as the first result.
@@ -154,6 +166,7 @@ enum AppleMusicSource {
 
         guard let bestMatch = matches.max(by: { $0.score < $1.score }) else {
             // Better to omit artwork than display an unrelated album cover.
+            missCache[cacheKey] = Date()
             return nil
         }
         urlCache[cacheKey] = bestMatch.url
