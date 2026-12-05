@@ -88,7 +88,8 @@ enum AppleMusicSource {
             isPlaying: isPlaying,
             positionMs: positionMs,
             durationMs: durationMs,
-            source: .appleMusic
+            source: .appleMusic,
+            albumArtist: item.albumArtist
         )
     }
 

@@ -5,6 +5,7 @@ struct ContentView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
     @State private var discordToken: String = Keychain.get("discord.token") ?? ""
+    @State private var githubToken: String = Keychain.get("github.token") ?? ""
 
     var body: some View {
         NavigationView {
@@ -114,6 +115,33 @@ struct ContentView: View {
                     }
                     .disabled(settings.config.animatedArtworkURL.isEmpty)
                     Toggle("Fall Back to Static Artwork", isOn: $settings.config.animatedArtworkFallbackToStatic)
+                    Toggle("Auto-Create from Apple Music", isOn: $settings.config.motionAutoEnabled)
+                    if settings.config.motionAutoEnabled {
+                        TextField("GitHub repo (owner/repo)", text: $settings.config.githubRepo)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("GitHub token", text: $githubToken)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .onChange(of: githubToken) { newValue in
+                                Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), for: "github.token")
+                            }
+                        TextField("Branch", text: $settings.config.githubBranch)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Folder", text: $settings.config.githubFolder)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Motion artwork API", text: $settings.config.motionAPIBase)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Text("For Apple Music songs the app fetches Apple's motion artwork, converts it to a GIF on this phone (about 30 seconds, keep the app open), uploads it to your PUBLIC GitHub repo, then uses it. Use a fine-grained token limited to that repo with Contents: read and write. The static cover shows until the GIF is ready.")
+                            .font(.footnote).foregroundColor(.secondary)
+                        Button("Forget Auto-Created Artwork", role: .destructive) {
+                            engine.clearMotionCache()
+                        }
+                    }
                     if !engine.artworkStatus.isEmpty {
                         Text(engine.artworkStatus).font(.footnote).foregroundColor(.secondary)
                     }

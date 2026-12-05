@@ -20,6 +20,7 @@ final class RPCEngine: ObservableObject {
     private var lastStartMs = 0
     private var artworkRetryAt: Date?
     private let animatedValidator = AnimatedArtworkValidator()
+    private let motion = MotionArtworkService()
     private var cancellables = Set<AnyCancellable>()
 
     private var token: String {
@@ -149,55 +150,125 @@ final class RPCEngine: ObservableObject {
         gateway.updatePresence(payload)
     }
 
-    /// Picks the large image: animated artwork if enabled and usable, otherwise the static album art.
-    /// Nothing is carried over from the previous song; this runs from scratch for every new payload.
+    /// Picks the large image. Animated candidates, in order: the auto-generated GIF for this album
+    /// (Apple Music only), then the manual URL template. If none works, the static album art is used
+    /// (unless the user turned the fallback off). Nothing is carried over from the previous song.
     private func resolveLargeImage(_ track: Track, _ c: RPCConfig) async -> (key: String?, retry: Bool) {
         guard c.showArtwork, !c.applicationID.isEmpty else {
             artworkStatus = c.showArtwork ? "Artwork needs a Discord Application ID" : ""
             return (nil, false)
         }
 
-        var animatedAttempted = false
-        var animatedNote = ""
+        var candidates: [(url: URL, auto: Bool, key: String?)] = []
+        var notes: [String] = []
+        var retry = false
+
         if c.animatedArtworkEnabled {
+            if c.motionAutoEnabled, track.source == .appleMusic {
+                let albumArtist = track.albumArtist ?? ""
+                let artist = albumArtist.isEmpty ? track.artist : albumArtist
+                if isReal(artist), isReal(track.album) {
+                    let key = MotionNaming.key(artist: artist, album: track.album)
+                    switch await motion.lookup(key) {
+                    case .ready(let u):
+                        candidates.append((u, true, key))
+                    case .working:
+                        notes.append("Creating animated artwork for this album")
+                    case .unavailable(let why):
+                        notes.append(why)
+                    case .startNeeded:
+                        if githubToken.isEmpty || c.githubRepo.trimmingCharacters(in: .whitespaces).isEmpty {
+                            notes.append("Automatic animated artwork needs a GitHub repo and token")
+                        } else if await motion.enqueue(key) {
+                            launchMotionJob(key: key, artist: artist, album: track.album, c: c)
+                            notes.append("Creating animated artwork for this album")
+                        } else {
+                            notes.append("Animated artwork queue is full, will retry")
+                            retry = true
+                        }
+                    }
+                }
+            }
             if let url = AnimatedArtworkURL.build(template: c.animatedArtworkURL,
                                                   title: track.title, artist: track.artist, album: track.album) {
-                animatedAttempted = true
-                let verdict = await animatedValidator.verdict(for: url)
-                if let format = verdict.format {
-                    if let key = await externalAsset(url, appID: c.applicationID) {
-                        artworkStatus = "Animated \(format.rawValue) artwork sent to Discord"
-                        return (key, false)
-                    }
-                    animatedNote = "Discord did not accept the animated URL"
+                candidates.append((url, false, nil))
+            } else if !c.motionAutoEnabled || track.source != .appleMusic {
+                if c.animatedArtworkURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    notes.append("Animated artwork: no URL set")
                 } else {
-                    animatedNote = "Animated artwork unavailable: \(verdict.reason)"
+                    notes.append("Animated artwork: URL is invalid (HTTPS required) or song info is missing")
                 }
-            } else if c.animatedArtworkURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                animatedNote = "Animated artwork: no URL set"
-            } else {
-                animatedNote = "Animated artwork: URL is invalid (HTTPS required) or song info is missing"
             }
         }
 
-        // Fall back to the static album artwork unless the user turned the fallback off
-        // for an animated URL that was configured but failed.
-        if animatedAttempted && !c.animatedArtworkFallbackToStatic {
-            artworkStatus = animatedNote + ". Static fallback is off, so no artwork is shown."
-            return (nil, false)
+        for cand in candidates {
+            let verdict = await animatedValidator.verdict(for: cand.url)
+            if let format = verdict.format {
+                if let key = await externalAsset(cand.url, appID: c.applicationID) {
+                    artworkStatus = "Animated \(format.rawValue) artwork sent to Discord" + (cand.auto ? " (auto-created)" : "")
+                    return (key, false)
+                }
+                notes.append("Discord did not accept the animated URL")
+            } else {
+                notes.append("Animated artwork unavailable: \(verdict.reason)")
+                // The hosted file disappeared: let the pipeline rebuild it next time.
+                if cand.auto, verdict.reason == "HTTP 404", let k = cand.key {
+                    await motion.forget(k)
+                    retry = true
+                }
+            }
         }
 
-        let suffix = animatedNote.isEmpty ? "" : animatedNote + ". "
+        let note = notes.joined(separator: ". ")
+        let animatedAttempted = !candidates.isEmpty
+        if animatedAttempted && !c.animatedArtworkFallbackToStatic {
+            artworkStatus = note + ". Static fallback is off, so no artwork is shown."
+            return (nil, retry)
+        }
+
+        let prefix = note.isEmpty ? "" : note + ". "
         guard let staticURL = track.artworkURL else {
-            artworkStatus = suffix + "No matching static artwork found"
-            return (nil, false)
+            artworkStatus = prefix + "No matching static artwork found"
+            return (nil, retry)
         }
         if let key = await externalAsset(staticURL, appID: c.applicationID) {
-            artworkStatus = suffix + "Using static artwork"
-            return (key, false)
+            artworkStatus = prefix + "Using static artwork"
+            return (key, retry)
         }
-        artworkStatus = suffix + "Could not upload artwork to Discord, will retry"
+        artworkStatus = prefix + "Could not upload artwork to Discord, will retry"
         return (nil, true)
+    }
+
+    private func isReal(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !t.isEmpty && !t.hasPrefix("Unknown")
+    }
+
+    private var githubToken: String {
+        (Keychain.get("github.token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func launchMotionJob(key: String, artist: String, album: String, c: RPCConfig) {
+        let cfg = MotionConfig(apiBase: c.motionAPIBase, repo: c.githubRepo,
+                               branch: c.githubBranch, folder: c.githubFolder, token: githubToken)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.motion.process(key: key, artist: artist, album: album, cfg: cfg) { message in
+                await self.setArtworkStatus(message)
+            }
+            self.motionFinished()
+        }
+    }
+
+    func setArtworkStatus(_ message: String) { artworkStatus = message }
+
+    /// A conversion finished (or failed): resend presence so the new GIF, or the fallback, appears.
+    private func motionFinished() {
+        if running { lastSignature = nil }
+    }
+
+    func clearMotionCache() {
+        Task { await motion.clearAll() }
     }
 
     private func sendClear(_ c: RPCConfig) {

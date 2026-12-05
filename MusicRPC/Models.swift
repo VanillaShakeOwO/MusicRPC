@@ -48,6 +48,13 @@ struct RPCConfig: Codable {
     var animatedArtworkURL: String = ""
     var animatedArtworkFallbackToStatic: Bool = true
 
+    // Automatic animated artwork for Apple Music (converted on the phone, hosted in the user's GitHub repo)
+    var motionAutoEnabled: Bool = false
+    var githubRepo: String = ""
+    var githubBranch: String = "main"
+    var githubFolder: String = "artwork"
+    var motionAPIBase: String = "https://artwork.m8tec.top"
+
     init() {}
 
     // Every key is optional when decoding, so settings saved by older versions of the app
@@ -57,6 +64,7 @@ struct RPCConfig: Codable {
         case activityName, details, state, largeText, idleText
         case showArtwork, showTimestamps, showSmallBadge, smallBadgeText, appleMusicAssetKey, spotifyAssetKey
         case animatedArtworkEnabled, animatedArtworkURL, animatedArtworkFallbackToStatic
+        case motionAutoEnabled, githubRepo, githubBranch, githubFolder, motionAPIBase
     }
 
     init(from decoder: Decoder) throws {
@@ -82,6 +90,11 @@ struct RPCConfig: Codable {
         animatedArtworkEnabled = try c.decodeIfPresent(Bool.self, forKey: .animatedArtworkEnabled) ?? d.animatedArtworkEnabled
         animatedArtworkURL = try c.decodeIfPresent(String.self, forKey: .animatedArtworkURL) ?? d.animatedArtworkURL
         animatedArtworkFallbackToStatic = try c.decodeIfPresent(Bool.self, forKey: .animatedArtworkFallbackToStatic) ?? d.animatedArtworkFallbackToStatic
+        motionAutoEnabled = try c.decodeIfPresent(Bool.self, forKey: .motionAutoEnabled) ?? d.motionAutoEnabled
+        githubRepo = try c.decodeIfPresent(String.self, forKey: .githubRepo) ?? d.githubRepo
+        githubBranch = try c.decodeIfPresent(String.self, forKey: .githubBranch) ?? d.githubBranch
+        githubFolder = try c.decodeIfPresent(String.self, forKey: .githubFolder) ?? d.githubFolder
+        motionAPIBase = try c.decodeIfPresent(String.self, forKey: .motionAPIBase) ?? d.motionAPIBase
     }
 
     private static let defaults = RPCConfig()
@@ -118,6 +131,7 @@ struct Track: Identifiable, Equatable {
     let positionMs: Int
     let durationMs: Int
     let source: MusicSource
+    var albumArtist: String? = nil
 }
 
 
