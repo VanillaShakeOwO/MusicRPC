@@ -31,8 +31,8 @@ struct ContentView: View {
         .tint(tinter.glow)
         .preferredColorScheme(.dark)
         .toolbarBackground(.ultraThinMaterial, for: .tabBar)
-        .task(id: engine.currentTrack?.artworkURL) {
-            await tinter.update(for: engine.currentTrack?.artworkURL)
+        .task(id: engine.coverURL ?? engine.currentTrack?.artworkURL) {
+            await tinter.update(for: engine.coverURL ?? engine.currentTrack?.artworkURL)
         }
         .onChange(of: engine.currentTrack) { _ in stamp = Date() }
     }
@@ -70,7 +70,7 @@ private struct LiveTab: View {
                     }
                     .padding(.top, 12)
 
-                    PresencePreviewCard(config: settings.config, track: engine.currentTrack, stamp: stamp)
+                    PresencePreviewCard(config: settings.config, track: engine.currentTrack, stamp: stamp, coverURL: engine.coverURL)
 
                     VStack(spacing: 12) {
                         Button {
@@ -123,7 +123,7 @@ private struct StyleTab: View {
         NavigationStack {
             Form {
                 Section {
-                    PresencePreviewCard(config: settings.config, track: engine.currentTrack, stamp: stamp)
+                    PresencePreviewCard(config: settings.config, track: engine.currentTrack, stamp: stamp, coverURL: engine.coverURL)
                         .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
                         .listRowBackground(Color.clear)
                 }
@@ -177,12 +177,40 @@ private struct StyleTab: View {
                 }
                 .listRowBackground(Theme.rowFill)
 
+                hostingSection
+
                 animatedSection
             }
             .scrollContentBackground(.hidden)
             .background(StageBackground(glow: tinter.glow))
             .navigationTitle("Style")
         }
+    }
+
+    private var hostingSection: some View {
+        Section {
+            Toggle("Host covers missing from Apple Music", isOn: $settings.config.hostLocalCovers)
+            TextField("GitHub repo (owner/repo)", text: $settings.config.githubRepo)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("GitHub token", text: $githubToken)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: githubToken) { newValue in
+                    Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), for: "github.token")
+                }
+            TextField("Branch", text: $settings.config.githubBranch)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            TextField("Folder", text: $settings.config.githubFolder)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        } header: {
+            sectionTitle("Cover hosting")
+        } footer: {
+            Text("Apple's catalog covers most songs. For local files, uploads and obscure releases, the app takes the cover from your music library and uploads it once per album to this GitHub repo so Discord can show it. The repo must be public, so those covers become public too. File names are hashes, not song names. Use a fine-grained token limited to the repo with Contents: read and write. Animated artwork uses the same repo.")
+        }
+        .listRowBackground(Theme.rowFill)
     }
 
     private var animatedSection: some View {
@@ -199,21 +227,6 @@ private struct StyleTab: View {
             Toggle("Fall back to static artwork", isOn: $settings.config.animatedArtworkFallbackToStatic)
             Toggle("Auto-create from Apple Music", isOn: $settings.config.motionAutoEnabled)
             if settings.config.motionAutoEnabled {
-                TextField("GitHub repo (owner/repo)", text: $settings.config.githubRepo)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("GitHub token", text: $githubToken)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .onChange(of: githubToken) { newValue in
-                        Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), for: "github.token")
-                    }
-                TextField("Branch", text: $settings.config.githubBranch)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("Folder", text: $settings.config.githubFolder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
                 TextField("Motion artwork API", text: $settings.config.motionAPIBase)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)

@@ -9,6 +9,7 @@ final class RPCEngine: ObservableObject {
     @Published var statusMessage = "Stopped"
     @Published var discordStatus = "Disconnected"
     @Published var artworkStatus = ""
+    @Published var coverURL: URL?
 
     let spotify = SpotifyAuth()
     private let settings: SettingsStore
@@ -21,6 +22,7 @@ final class RPCEngine: ObservableObject {
     private var artworkRetryAt: Date?
     private let animatedValidator = AnimatedArtworkValidator()
     private let motion = MotionArtworkService()
+    private let coverHost = CoverHostService()
     private var cancellables = Set<AnyCancellable>()
 
     private var token: String {
@@ -69,6 +71,7 @@ final class RPCEngine: ObservableObject {
         lastSignature = nil
         artworkRetryAt = nil
         artworkStatus = ""
+        coverURL = nil
         statusMessage = "Stopped"
     }
 
@@ -87,6 +90,7 @@ final class RPCEngine: ObservableObject {
            let t = await SpotifySource.current(token: tok), t.isPlaying { found = t }
 
         currentTrack = found
+        if found == nil { coverURL = nil }
         guard let track = found else {
             if c.showAppleMusic && AppleMusicSource.isDenied {
                 statusMessage = "Apple Music access denied: enable it in iOS Settings"
@@ -208,6 +212,7 @@ final class RPCEngine: ObservableObject {
             if let format = verdict.format {
                 if let key = await externalAsset(cand.url, appID: c.applicationID) {
                     artworkStatus = "Animated \(format.rawValue) artwork sent to Discord" + (cand.auto ? " (auto-created)" : "")
+                    coverURL = track.artworkURL
                     return (key, false)
                 }
                 notes.append("Discord did not accept the animated URL")
@@ -228,17 +233,59 @@ final class RPCEngine: ObservableObject {
             return (nil, retry)
         }
 
-        let prefix = note.isEmpty ? "" : note + ". "
-        guard let staticURL = track.artworkURL else {
-            artworkStatus = prefix + "No matching static artwork found"
+        var prefix = note.isEmpty ? "" : note + ". "
+
+        // Static cover: Apple's catalog first. For songs it doesn't know (local files, uploads, obscure
+        // releases), the cover stored in the phone's own library is hosted on GitHub instead.
+        var chosenCover = track.artworkURL
+        if chosenCover == nil, track.source == .appleMusic, c.hostLocalCovers {
+            let albumArtist = track.albumArtist ?? ""
+            let artist = albumArtist.isEmpty ? track.artist : albumArtist
+            let key = CoverHostService.key(artist: artist, album: track.album, title: track.title)
+            switch await coverHost.lookup(key) {
+            case .ready(let u):
+                chosenCover = u
+            case .working:
+                prefix += "Uploading this album's cover. "
+            case .unavailable(let why):
+                prefix += why + ". "
+            case .startNeeded:
+                if githubToken.isEmpty || c.githubRepo.trimmingCharacters(in: .whitespaces).isEmpty {
+                    prefix += "Add a GitHub repo and token (Style tab) to show covers Apple's catalog doesn't have. "
+                } else if let jpeg = AppleMusicSource.localArtworkJPEG() {
+                    if await coverHost.enqueue(key) {
+                        launchCoverJob(key: key, jpeg: jpeg, c: c)
+                        prefix += "Uploading this album's cover. "
+                    } else {
+                        prefix += "Cover upload queue is full, will retry. "
+                        retry = true
+                    }
+                } else {
+                    prefix += "This song has no artwork in your library. "
+                }
+            }
+        }
+
+        coverURL = chosenCover
+        guard let cover = chosenCover else {
+            artworkStatus = prefix + "No cover found"
             return (nil, retry)
         }
-        if let key = await externalAsset(staticURL, appID: c.applicationID) {
+        if let key = await externalAsset(cover, appID: c.applicationID) {
             artworkStatus = prefix + "Using static artwork"
             return (key, retry)
         }
         artworkStatus = prefix + "Could not upload artwork to Discord, will retry"
         return (nil, true)
+    }
+
+    private func launchCoverJob(key: String, jpeg: Data, c: RPCConfig) {
+        let cfg = CoverHostConfig(repo: c.githubRepo, branch: c.githubBranch, folder: c.githubFolder, token: githubToken)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.coverHost.process(key: key, jpeg: jpeg, cfg: cfg)
+            self.motionFinished()   // resend presence so the hosted cover (or the failure note) shows up
+        }
     }
 
     private func isReal(_ s: String) -> Bool {
@@ -270,7 +317,10 @@ final class RPCEngine: ObservableObject {
     }
 
     func clearMotionCache() {
-        Task { await motion.clearAll() }
+        Task {
+            await motion.clearAll()
+            await coverHost.clearAll()
+        }
     }
 
     private func sendClear(_ c: RPCConfig) {

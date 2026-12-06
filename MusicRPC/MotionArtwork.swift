@@ -116,8 +116,8 @@ struct GitHubHost {
         self.token = t
     }
 
-    func path(forSlug slug: String) -> String {
-        folder.isEmpty ? "\(slug).gif" : "\(folder)/\(slug).gif"
+    func path(forSlug slug: String, ext: String = "gif") -> String {
+        folder.isEmpty ? "\(slug).\(ext)" : "\(folder)/\(slug).\(ext)"
     }
 
     private func encoded(_ path: String) -> String {
@@ -172,6 +172,29 @@ struct GitHubHost {
         case 401, 403: return "GitHub rejected the token (needs Contents: read and write on this repo)"
         case 404: return "GitHub repo not found, or the token cannot access it"
         default: return "GitHub upload failed (HTTP \(http.statusCode))"
+        }
+    }
+}
+
+/// GitHub rejects simultaneous commits to the same branch, so every upload (GIFs and covers) goes through here.
+actor UploadGate {
+    static let shared = UploadGate()
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if !busy {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            busy = false
+        } else {
+            waiters.removeFirst().resume()
         }
     }
 }
@@ -466,7 +489,10 @@ actor MotionArtworkService {
         guard let gif else { return .failed("GIF encoding failed") }
 
         await progress("Uploading the GIF to GitHub…")
-        if let err = await host.upload(path: path, data: gif) { return .failed(err) }
+        await UploadGate.shared.acquire()
+        let uploadError = await host.upload(path: path, data: gif)
+        await UploadGate.shared.release()
+        if let err = uploadError { return .failed(err) }
 
         await progress("Waiting for GitHub to publish the GIF…")
         return await confirmReachable(raw) ? .ready(raw) : .failed("Uploaded, but the GIF is not reachable. Is the repo public?")

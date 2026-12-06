@@ -256,6 +256,7 @@ struct PresencePreviewCard: View {
     let config: RPCConfig
     let track: Track?
     let stamp: Date
+    var coverURL: URL? = nil
 
     var body: some View {
         let isSample = track == nil
@@ -278,7 +279,7 @@ struct PresencePreviewCard: View {
 
             HStack(alignment: .top, spacing: 8) {
                 if config.showArtwork {
-                    ArtworkTile(url: t.artworkURL, badge: badge(for: t))
+                    ArtworkTile(url: coverURL ?? t.artworkURL, badge: badge(for: t))
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(PresenceText.fill(config.details, t))

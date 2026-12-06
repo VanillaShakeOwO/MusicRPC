@@ -1,11 +1,14 @@
 import Foundation
+import UIKit
 import MediaPlayer
 import Combine
 
 /// Where artwork comes from today:
-///  * Apple Music: the title/artist/album come from MPMusicPlayerController.systemMusicPlayer. The cover image
-///    is NOT taken from MPMediaItem.artwork (a local, static UIImage that Discord cannot fetch). Instead
-///    `fetchHostedArtworkURL` looks the song up on the iTunes Search API and returns a static 600x600 JPEG URL.
+///  * Apple Music: the title/artist/album come from MPMusicPlayerController.systemMusicPlayer. Discord needs a
+///    URL, and MPMediaItem.artwork is a local UIImage, so `fetchHostedArtworkURL` finds a hosted cover:
+///    first an exact lookup by the catalog ID (`playbackStoreID`), then a song search, then an album search.
+///    Songs Apple's catalog doesn't have (local files, uploads) fall back to `localArtworkJPEG()`, which the
+///    engine uploads to the user's GitHub repo (see CoverHosting.swift).
 ///  * Spotify: the static album image URL from the Web API.
 /// Neither path returns animated artwork. `Track.animatedArtworkURL` is therefore always nil here; animated
 /// artwork comes from the user's own URL template (see AnimatedArtwork.swift). Apple Music's proprietary
@@ -76,7 +79,7 @@ enum AppleMusicSource {
         let positionMs = Int(player.currentPlaybackTime * 1000)
         let isPlaying = player.playbackState == .playing
         
-        let artworkURL = await fetchHostedArtworkURL(title: title, artist: artist, album: album, albumArtist: item.albumArtist)
+        let artworkURL = await fetchHostedArtworkURL(title: title, artist: artist, album: album, albumArtist: item.albumArtist, storeID: item.playbackStoreID)
         let animatedArtworkURL: URL? = nil
         
         return Track(
@@ -136,7 +139,30 @@ enum AppleMusicSource {
         return decoded.results
     }
 
-    private static func fetchHostedArtworkURL(title: String, artist: String, album: String, albumArtist: String?) async -> URL? {
+    /// Exact lookup by Apple Music / iTunes catalog ID. Far more reliable than matching names, and it works
+    /// for obscure songs as long as they are in Apple's catalog.
+    private static func lookup(id: String, country: String?) async -> [ITunesTrackResult]? {
+        var components = URLComponents(string: "https://itunes.apple.com/lookup")!
+        var items = [URLQueryItem(name: "id", value: id)]
+        if let country { items.append(URLQueryItem(name: "country", value: country)) }
+        components.queryItems = items
+        guard let url = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(ITunesSearchResponse.self, from: data) else { return nil }
+        return decoded.results
+    }
+
+    /// The cover stored in the phone's own music library (works for local files, uploads and downloads).
+    /// Used when Apple's catalog has no match; the engine hosts it so Discord can fetch it.
+    static func localArtworkJPEG(maxSide: CGFloat = 600) -> Data? {
+        guard let artwork = MPMusicPlayerController.systemMusicPlayer.nowPlayingItem?.artwork,
+              let image = artwork.image(at: CGSize(width: maxSide, height: maxSide)),
+              image.size.width > 8, image.size.height > 8 else { return nil }
+        return image.jpegData(compressionQuality: 0.85)
+    }
+
+    private static func fetchHostedArtworkURL(title: String, artist: String, album: String, albumArtist: String?, storeID: String?) async -> URL? {
         let cacheKey = "\(normalized(artist))|\(normalized(album))|\(normalized(title))"
         if let cached = urlCache[cacheKey] { return cached }
         // A song with no reliable match is not searched again on every 5 s poll.
@@ -159,6 +185,18 @@ enum AppleMusicSource {
         func hi(_ s: String?) -> URL? {
             guard let s else { return nil }
             return URL(string: s.replacingOccurrences(of: "100x100bb", with: "600x600bb"))
+        }
+
+        // Pass 0: the catalog ID that Apple Music itself gives us. Authoritative, so no name matching needed.
+        if let id = storeID, id != "0", !id.isEmpty, id.allSatisfy({ $0.isNumber }) {
+            let region = Locale.current.region?.identifier.lowercased()
+            for country in [region, nil] {
+                if let results = await lookup(id: id, country: country),
+                   let url = hi(results.compactMap({ $0.artworkUrl100 }).first) {
+                    urlCache[cacheKey] = url
+                    return url
+                }
+            }
         }
 
         var answered = false   // did at least one search return a real answer?
