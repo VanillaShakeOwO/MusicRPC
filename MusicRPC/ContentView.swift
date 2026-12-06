@@ -237,13 +237,13 @@ private struct StyleTab: View {
             }
             .disabled(settings.config.animatedArtworkURL.isEmpty)
             Toggle("Fall back to static artwork", isOn: $settings.config.animatedArtworkFallbackToStatic)
-            Toggle("Auto-create from Apple Music", isOn: $settings.config.motionAutoEnabled)
+            Toggle("Auto-create from Apple Music motion artwork", isOn: $settings.config.motionAutoEnabled)
             if settings.config.motionAutoEnabled {
                 TextField("Motion artwork API", text: $settings.config.motionAPIBase)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Text("For Apple Music songs the app fetches Apple's motion artwork, converts it to a GIF on this phone (about 30 seconds, keep the app open), uploads it to your public GitHub repo, then uses it. Use a fine-grained token limited to that repo with Contents: read and write. The static cover shows until the GIF is ready.")
+                Text("For Apple Music or Spotify playback, the app searches Apple's motion-artwork catalog using the track's album and album artist, converts a match to a GIF on this phone (about 30 seconds; keep the app open), uploads it to your public GitHub repo, then uses it in Discord. Spotify supplies track details; Apple supplies the animated artwork. Use a fine-grained token limited to that repo with Contents: read and write. The static cover shows until the GIF is ready. Not every album has motion artwork.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("Forget auto-created artwork", role: .destructive) {

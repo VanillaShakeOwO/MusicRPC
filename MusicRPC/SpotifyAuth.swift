@@ -29,7 +29,8 @@ final class SpotifyAuth: NSObject, ObservableObject, ASWebAuthenticationPresenta
             .init(name: "redirect_uri", value: redirect),
             .init(name: "code_challenge_method", value: "S256"),
             .init(name: "code_challenge", value: challenge),
-            .init(name: "scope", value: "user-read-currently-playing user-read-playback-state"),
+            .init(name: "scope", value: "user-read-currently-playing user-read-playback-state user-read-private"),
+            .init(name: "show_dialog", value: "true"),
         ]
         let callback: URL? = await withCheckedContinuation { cont in
             let s = ASWebAuthenticationSession(url: c.url!, callbackURLScheme: "musicrpc") { url, _ in
@@ -38,10 +39,17 @@ final class SpotifyAuth: NSObject, ObservableObject, ASWebAuthenticationPresenta
             s.presentationContextProvider = self
             s.start()
         }
-        guard let cb = callback,
-              let code = URLComponents(url: cb, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "code" })?.value else {
+        guard let cb = callback else {
             lastError = "Spotify login was cancelled or failed"
+            return
+        }
+        let callbackItems = URLComponents(url: cb, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let error = callbackItems.first(where: { $0.name == "error" })?.value {
+            lastError = "Spotify authorization failed: \(error)"
+            return
+        }
+        guard let code = callbackItems.first(where: { $0.name == "code" })?.value else {
+            lastError = "Spotify did not return an authorization code"
             return
         }
         await tokenRequest(["grant_type": "authorization_code", "code": code, "redirect_uri": redirect,
@@ -68,10 +76,16 @@ final class SpotifyAuth: NSObject, ObservableObject, ASWebAuthenticationPresenta
         req.httpBody = body
             .map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")" }
             .joined(separator: "&").data(using: .utf8)
-        guard let (d, _) = try? await URLSession.shared.data(for: req),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+        guard let (d, response) = try? await URLSession.shared.data(for: req) else {
+            lastError = "Spotify token request failed: could not reach accounts.spotify.com"
+            return
+        }
+        guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
               let access = j["access_token"] as? String else {
-            lastError = "Spotify token request failed (check Client ID and Redirect URI)"
+            let status = (response as? HTTPURLResponse)?.statusCode
+            let body = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+            let reason = body?["error_description"] as? String ?? body?["error"] as? String
+            lastError = "Spotify token request failed\(status.map { " (HTTP \($0))" } ?? ""): \(reason ?? "check Client ID, Redirect URI, and PKCE configuration")"
             return
         }
         Keychain.set(access, for: "spotify.access")

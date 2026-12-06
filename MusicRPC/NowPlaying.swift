@@ -9,11 +9,9 @@ import Combine
 ///    first an exact lookup by the catalog ID (`playbackStoreID`), then a song search, then an album search.
 ///    Songs Apple's catalog doesn't have (local files, uploads) fall back to `localArtworkJPEG()`, which the
 ///    engine uploads to the user's GitHub repo (see CoverHosting.swift).
-///  * Spotify: the static album image URL from the Web API.
-/// Neither path returns animated artwork. `Track.animatedArtworkURL` is therefore always nil here; animated
-/// artwork comes from the user's own URL template (see AnimatedArtwork.swift). Apple Music's proprietary
-/// Motion Artwork is not exposed by MediaPlayer or MusicKit (MPMediaItemAnimatedArtwork is for apps that
-/// *provide* animated artwork for their own Now Playing card, not for reading Apple's).
+///  * Spotify: the static album image URL and album-artist metadata from the Web API.
+/// Neither source returns animated artwork directly. The engine separately searches Apple's Motion Artwork
+/// catalog by album artist and album for either playback source, then converts and hosts a match.
 enum AppleMusicSource {
     private static var urlCache: [String: URL] = [:]
     private static var missCache: [String: Date] = [:]
@@ -271,7 +269,11 @@ enum SpotifySource {
         case 200: break
         case 204: return .idle("Spotify says nothing is playing. Press play in Spotify (a Private Session hides playback)")
         case 401: return .idle("Spotify rejected the login. Log in to Spotify again")
-        case 403: return .idle("Spotify refused access. Add your Spotify account under Users and Access in your Spotify developer app")
+        case 403:
+            let endpointError = spotifyErrorMessage(data)
+            let profile = await SpotifyProfileProbe.shared.check(token: token)
+            let detail = endpointError.map { ": \($0)" } ?? ""
+            return .idle("Spotify returned 403 for currently-playing\(detail). Profile check: \(profile). Check the app owner's Premium status, Development Mode allowlist, and app access in Spotify Dashboard.")
         case 429: return .idle("Spotify is rate limiting requests, retrying")
         default: return .idle("Spotify error (HTTP \(http.statusCode))")
         }
@@ -292,6 +294,8 @@ enum SpotifySource {
 
         let albumDict = item["album"] as? [String: Any]
         let albumName = albumDict?["name"] as? String ?? "Unknown Album"
+        let albumArtist = (albumDict?["artists"] as? [[String: Any]])?
+            .compactMap { $0["name"] as? String }.first
 
         var artistsString = "Unknown Artist"
         if let artists = item["artists"] as? [[String: Any]] {
@@ -314,9 +318,21 @@ enum SpotifySource {
             isPlaying: isPlaying,
             positionMs: progressMs,
             durationMs: durationMs,
-            source: .spotify
+            source: .spotify,
+            albumArtist: albumArtist
         )
         return isPlaying ? .playing(track) : .paused(track)
+    }
+
+    /// Extracts Spotify's own error message instead of replacing every 403 with the same guess.
+    private static func spotifyErrorMessage(_ data: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let error = json["error"] as? [String: Any], let message = error["message"] as? String {
+            return String(message.prefix(220))
+        }
+        if let message = json["error_description"] as? String { return String(message.prefix(220)) }
+        if let message = json["message"] as? String { return String(message.prefix(220)) }
+        return nil
     }
 
     static func current(token: String) async -> Track? {
@@ -324,5 +340,41 @@ enum SpotifySource {
         case .playing(let t), .paused(let t): return t
         case .idle: return nil
         }
+    }
+}
+
+
+/// Caches the /me diagnostic briefly so a persistent 403 does not trigger a second API request
+/// on every five-second playback poll.
+private actor SpotifyProfileProbe {
+    static let shared = SpotifyProfileProbe()
+    private var cached: (value: String, date: Date)?
+
+    func check(token: String) async -> String {
+        if let cached, Date().timeIntervalSince(cached.date) < 60 { return cached.value }
+        var request = URLRequest(url: URL(string: "https://api.spotify.com/v1/me")!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 8
+        let result: String
+        if let (data, response) = try? await URLSession.shared.data(for: request),
+           let http = response as? HTTPURLResponse {
+            if http.statusCode == 200 {
+                result = "/me succeeded (general API access works)"
+            } else {
+                var detail = ""
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if let error = json["error"] as? [String: Any], let message = error["message"] as? String {
+                        detail = ": \(String(message.prefix(180)))"
+                    } else if let message = json["error_description"] as? String {
+                        detail = ": \(String(message.prefix(180)))"
+                    }
+                }
+                result = "/me also returned HTTP \(http.statusCode)\(detail)"
+            }
+        } else {
+            result = "could not reach /me"
+        }
+        cached = (result, Date())
+        return result
     }
 }

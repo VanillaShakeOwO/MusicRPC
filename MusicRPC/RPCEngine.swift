@@ -156,8 +156,8 @@ final class RPCEngine: ObservableObject {
         gateway.updatePresence(payload)
     }
 
-    /// Picks the large image. Animated candidates, in order: the auto-generated GIF for this album
-    /// (Apple Music only), then the manual URL template. If none works, the static album art is used
+    /// Picks the large image. Animated candidates, in order: the auto-generated Apple Music motion-artwork
+    /// GIF for this album (works with either Apple Music or Spotify playback), then the manual URL template. If none works, the static album art is used
     /// (unless the user turned the fallback off). Nothing is carried over from the previous song.
     private func resolveLargeImage(_ track: Track, _ c: RPCConfig) async -> (key: String?, retry: Bool) {
         guard c.showArtwork, !c.applicationID.isEmpty else {
@@ -170,7 +170,7 @@ final class RPCEngine: ObservableObject {
         var retry = false
 
         if c.animatedArtworkEnabled {
-            if c.motionAutoEnabled, track.source == .appleMusic {
+            if c.motionAutoEnabled {
                 let albumArtist = track.albumArtist ?? ""
                 let artist = albumArtist.isEmpty ? track.artist : albumArtist
                 if isReal(artist), isReal(track.album) {
@@ -198,7 +198,7 @@ final class RPCEngine: ObservableObject {
             if let url = AnimatedArtworkURL.build(template: c.animatedArtworkURL,
                                                   title: track.title, artist: track.artist, album: track.album) {
                 candidates.append((url, false, nil))
-            } else if !c.motionAutoEnabled || track.source != .appleMusic {
+            } else if !c.motionAutoEnabled {
                 if c.animatedArtworkURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     notes.append("Animated artwork: no URL set")
                 } else {
