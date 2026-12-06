@@ -249,39 +249,63 @@ enum AppleMusicSource {
     }
 }
 
+enum SpotifyPoll {
+    case playing(Track)
+    case paused(Track)
+    case idle(String)     // why there is nothing to show
+}
+
 enum SpotifySource {
-    static func current(token: String) async -> Track? {
+    /// Asks Spotify what is playing and explains every way that can come back empty, so a silent failure
+    /// shows up as a readable message in the app instead of "the RPC just doesn't appear".
+    static func poll(token: String) async -> SpotifyPoll {
         var request = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/player/currently-playing")!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        
+        request.timeoutInterval = 10
+
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let item = json["item"] as? [String: Any] else {
-            return nil
+              let http = response as? HTTPURLResponse else {
+            return .idle("Couldn't reach Spotify")
         }
-        
+        switch http.statusCode {
+        case 200: break
+        case 204: return .idle("Spotify says nothing is playing. Press play in Spotify (a Private Session hides playback)")
+        case 401: return .idle("Spotify rejected the login. Log in to Spotify again")
+        case 403: return .idle("Spotify refused access. Add your Spotify account under Users and Access in your Spotify developer app")
+        case 429: return .idle("Spotify is rate limiting requests, retrying")
+        default: return .idle("Spotify error (HTTP \(http.statusCode))")
+        }
+
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .idle("Couldn't read Spotify's answer")
+        }
+        if let kind = json["currently_playing_type"] as? String, kind != "track" {
+            return .idle("Spotify is playing an ad or a podcast, not a song")
+        }
+        guard let item = json["item"] as? [String: Any] else {
+            return .idle("Spotify is playing something that isn't a song")
+        }
+
         let title = item["name"] as? String ?? "Unknown"
         let isPlaying = json["is_playing"] as? Bool ?? false
         let progressMs = json["progress_ms"] as? Int ?? 0
-        
+
         let albumDict = item["album"] as? [String: Any]
         let albumName = albumDict?["name"] as? String ?? "Unknown Album"
-        
+
         var artistsString = "Unknown Artist"
         if let artists = item["artists"] as? [[String: Any]] {
             artistsString = artists.compactMap { $0["name"] as? String }.joined(separator: ", ")
         }
-        
+
         let durationMs = item["duration_ms"] as? Int ?? 0
-        
+
         var artworkURL: URL? = nil
         if let images = albumDict?["images"] as? [[String: Any]], let firstImage = images.first, let urlStr = firstImage["url"] as? String {
             artworkURL = URL(string: urlStr)
         }
-        
-        return Track(
+
+        let track = Track(
             title: title,
             artist: artistsString,
             album: albumName,
@@ -292,5 +316,13 @@ enum SpotifySource {
             durationMs: durationMs,
             source: .spotify
         )
+        return isPlaying ? .playing(track) : .paused(track)
+    }
+
+    static func current(token: String) async -> Track? {
+        switch await poll(token: token) {
+        case .playing(let t), .paused(let t): return t
+        case .idle: return nil
+        }
     }
 }

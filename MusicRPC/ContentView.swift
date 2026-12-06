@@ -9,23 +9,29 @@ struct ContentView: View {
     @State private var tab = 0
     @State private var discordToken: String = Keychain.get("discord.token") ?? ""
     @State private var githubToken: String = Keychain.get("github.token") ?? ""
+    @State private var spicyKey: String = Keychain.get("spicy.key") ?? ""
     @State private var stamp = Date()
 
     var body: some View {
         TabView(selection: $tab) {
             LiveTab(settings: settings, engine: engine, tinter: tinter,
                     hasToken: !discordToken.trimmingCharacters(in: .whitespaces).isEmpty,
-                    stamp: stamp, goToConnections: { tab = 2 })
+                    stamp: stamp, goToConnections: { tab = 3 })
                 .tag(0)
                 .tabItem { Label("Live", systemImage: "dot.radiowaves.left.and.right") }
 
+            LyricsTab(settings: settings, engine: engine, tinter: tinter)
+                .tag(1)
+                .tabItem { Label("Lyrics", systemImage: "text.quote") }
+
             StyleTab(settings: settings, engine: engine, tinter: tinter,
                      githubToken: $githubToken, stamp: stamp)
-                .tag(1)
+                .tag(2)
                 .tabItem { Label("Style", systemImage: "paintpalette") }
 
-            ConnectionsTab(settings: settings, engine: engine, tinter: tinter, discordToken: $discordToken)
-                .tag(2)
+            ConnectionsTab(settings: settings, engine: engine, tinter: tinter,
+                           discordToken: $discordToken, spicyKey: $spicyKey)
+                .tag(3)
                 .tabItem { Label("Connections", systemImage: "link") }
         }
         .tint(tinter.glow)
@@ -99,6 +105,12 @@ private struct LiveTab: View {
 
                     if !engine.artworkStatus.isEmpty {
                         Text(engine.artworkStatus)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if settings.config.showSpotify, engine.running, engine.currentTrack == nil, !engine.spotifyStatus.isEmpty {
+                        Text(engine.spotifyStatus)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -254,6 +266,7 @@ private struct ConnectionsTab: View {
     @ObservedObject var engine: RPCEngine
     @ObservedObject var tinter: ArtworkTinter
     @Binding var discordToken: String
+    @Binding var spicyKey: String
 
     var body: some View {
         NavigationStack {
@@ -301,11 +314,35 @@ private struct ConnectionsTab: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         SpotifyRow(auth: engine.spotify, clientID: settings.config.spotifyClientID)
+                        if !engine.spotifyStatus.isEmpty {
+                            Text(engine.spotifyStatus)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } header: {
                     sectionTitle("Music sources")
                 } footer: {
-                    Text("Apple Music is read from the Music app. Spotify needs a Client ID from your Spotify developer app, with musicrpc://spotify added as a redirect URI.")
+                    Text("Apple Music is read from the Music app. Spotify needs a Client ID from your Spotify developer app, with musicrpc://spotify added as a redirect URI, and your Spotify account listed under Users and Access there. If your Spotify is linked to Discord, Discord also shows its own Spotify status; to show only this card, turn off \"Display Spotify as your status\" in Discord under Settings, Connections, Spotify.")
+                }
+                .listRowBackground(Theme.rowFill)
+
+                Section {
+                    SecureField("Spicy Lyrics client key", text: $spicyKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: spicyKey) { newValue in
+                            Keychain.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), for: "spicy.key")
+                        }
+                    if spicyKey.trimmingCharacters(in: .whitespaces).hasPrefix("sl_sk_") {
+                        Text("That looks like a secret key. Only a client key can be used here.")
+                            .font(.footnote)
+                            .foregroundColor(.red)
+                    }
+                } header: {
+                    sectionTitle("Lyrics sources")
+                } footer: {
+                    Text("Free LRCLIB lyrics are always the fallback. Spicy Lyrics is not active yet: it needs the API details from its documentation. The key is stored in the Keychain for when it is.")
                 }
                 .listRowBackground(Theme.rowFill)
             }

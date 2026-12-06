@@ -10,6 +10,7 @@ final class RPCEngine: ObservableObject {
     @Published var discordStatus = "Disconnected"
     @Published var artworkStatus = ""
     @Published var coverURL: URL?
+    @Published var spotifyStatus = ""
 
     let spotify = SpotifyAuth()
     private let settings: SettingsStore
@@ -85,9 +86,8 @@ final class RPCEngine: ObservableObject {
 
         var found: Track?
         if c.showAppleMusic, let t = await AppleMusicSource.current(), t.isPlaying { found = t }
-        if found == nil, c.showSpotify, !c.spotifyClientID.isEmpty,
-           let tok = await spotify.accessToken(clientID: c.spotifyClientID),
-           let t = await SpotifySource.current(token: tok), t.isPlaying { found = t }
+        if found == nil, c.showSpotify { found = await pollSpotify(c) }
+        if found != nil, found?.source != .spotify { spotifyStatus = "" }
 
         currentTrack = found
         if found == nil { coverURL = nil }
@@ -320,6 +320,33 @@ final class RPCEngine: ObservableObject {
         Task {
             await motion.clearAll()
             await coverHost.clearAll()
+        }
+    }
+
+    /// Polls Spotify and records, in plain words, why nothing came back (shown in Connections and Live).
+    private func pollSpotify(_ c: RPCConfig) async -> Track? {
+        guard !c.spotifyClientID.isEmpty else {
+            spotifyStatus = "Add your Spotify Client ID in Connections"
+            return nil
+        }
+        guard spotify.loggedIn else {
+            spotifyStatus = "Log in to Spotify in Connections"
+            return nil
+        }
+        guard let token = await spotify.accessToken(clientID: c.spotifyClientID) else {
+            spotifyStatus = "Your Spotify login expired. Log in again"
+            return nil
+        }
+        switch await SpotifySource.poll(token: token) {
+        case .playing(let t):
+            spotifyStatus = "Spotify is connected and playing"
+            return t
+        case .paused:
+            spotifyStatus = "Spotify is paused"
+            return nil
+        case .idle(let why):
+            spotifyStatus = why
+            return nil
         }
     }
 

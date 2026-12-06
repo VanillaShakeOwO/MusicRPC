@@ -59,6 +59,9 @@ struct RPCConfig: Codable {
     // phone's own library and hosted in the same GitHub repo so Discord can show them.
     var hostLocalCovers: Bool = true
 
+    // Lyrics screen: shifts every line earlier (negative) or later (positive), in seconds.
+    var lyricsOffset: Double = 0
+
     init() {}
 
     // Every key is optional when decoding, so settings saved by older versions of the app
@@ -68,7 +71,7 @@ struct RPCConfig: Codable {
         case activityName, details, state, largeText, idleText
         case showArtwork, showTimestamps, showSmallBadge, smallBadgeText, appleMusicAssetKey, spotifyAssetKey
         case animatedArtworkEnabled, animatedArtworkURL, animatedArtworkFallbackToStatic
-        case motionAutoEnabled, githubRepo, githubBranch, githubFolder, motionAPIBase, hostLocalCovers
+        case motionAutoEnabled, githubRepo, githubBranch, githubFolder, motionAPIBase, hostLocalCovers, lyricsOffset
     }
 
     init(from decoder: Decoder) throws {
@@ -100,6 +103,7 @@ struct RPCConfig: Codable {
         githubFolder = try c.decodeIfPresent(String.self, forKey: .githubFolder) ?? d.githubFolder
         motionAPIBase = try c.decodeIfPresent(String.self, forKey: .motionAPIBase) ?? d.motionAPIBase
         hostLocalCovers = try c.decodeIfPresent(Bool.self, forKey: .hostLocalCovers) ?? d.hostLocalCovers
+        lyricsOffset = try c.decodeIfPresent(Double.self, forKey: .lyricsOffset) ?? d.lyricsOffset
     }
 
     private static let defaults = RPCConfig()
