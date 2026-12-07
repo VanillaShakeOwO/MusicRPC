@@ -1,6 +1,38 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Look (from the user's settings)
+
+struct LyricsStyle {
+    var size: CGFloat
+    var design: Font.Design
+    var centered: Bool
+    var spacing: CGFloat
+    var blur: Double
+    var karaoke: Bool
+    var motion: Bool
+
+    init(_ c: RPCConfig) {
+        size = CGFloat(min(max(c.lyricsFontSize, 20), 46))
+        switch c.lyricsFontDesign {
+        case "serif": design = .serif
+        case "mono": design = .monospaced
+        case "default": design = .default
+        default: design = .rounded
+        }
+        centered = c.lyricsAlignment == "center"
+        spacing = CGFloat(min(max(c.lyricsLineSpacing, 8), 44))
+        blur = min(max(c.lyricsBlur, 0), 2.5)
+        karaoke = c.lyricsKaraoke
+        motion = c.lyricsMotion
+    }
+
+    var font: Font { .system(size: size, weight: .heavy, design: design) }
+    var frameAlignment: Alignment { centered ? .center : .leading }
+    var horizontal: HorizontalAlignment { centered ? .center : .leading }
+    var anchor: UnitPoint { centered ? .center : .leading }
+}
+
 // MARK: - Layout
 
 /// Wraps words onto lines. Used for every lyric row, so a row keeps the same height whether it is
@@ -8,121 +40,133 @@ import UIKit
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 4
+    var centered = false
+
+    private struct Row {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var result: [Row] = [Row()]
+        for (i, sub) in subviews.enumerated() {
+            let size = sub.sizeThatFits(.unspecified)
+            var row = result[result.count - 1]
+            if !row.items.isEmpty, row.width + spacing + size.width > maxWidth {
+                result.append(Row())
+                row = Row()
+            }
+            row.width += (row.items.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.items.append((i, size))
+            result[result.count - 1] = row
+        }
+        return result
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var width: CGFloat = 0
-        for sub in subviews {
-            let size = sub.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > maxWidth {
-                y += rowHeight + lineSpacing
-                x = 0
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-            width = max(width, x - spacing)
-        }
-        return CGSize(width: width, height: y + rowHeight)
+        let r = rows(maxWidth: proposal.width ?? .infinity, subviews: subviews)
+        let width = r.map(\.width).max() ?? 0
+        let height = r.map(\.height).reduce(0, +) + CGFloat(max(r.count - 1, 0)) * lineSpacing
+        return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
         var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for sub in subviews {
-            let size = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                y += rowHeight + lineSpacing
-                x = bounds.minX
-                rowHeight = 0
+        for row in rows(maxWidth: bounds.width, subviews: subviews) {
+            var x = centered ? bounds.minX + (bounds.width - row.width) / 2 : bounds.minX
+            for item in row.items {
+                subviews[item.index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
             }
-            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+            y += row.height + lineSpacing
         }
     }
 }
 
 // MARK: - Background
 
-/// Slow-drifting blobs of the cover's color behind the lyrics.
+/// The cover's color as a flat field with grain. With motion on, two soft patches of lighter color drift slowly.
 struct LyricsBackground: View {
-    let glow: Color
+    let motion: Bool
+    @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion)) { ctx in
-            let t = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
+        let animate = motion && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animate)) { ctx in
+            let t = animate ? ctx.date.timeIntervalSinceReferenceDate : 0
             GeometryReader { g in
                 ZStack {
-                    Theme.plum
-                    blob(glow.opacity(0.75), size: g.size.width * 1.2,
-                         x: g.size.width * (0.2 + 0.18 * sin(t * 0.21)), y: g.size.height * (0.18 + 0.10 * cos(t * 0.17)))
-                    blob(glow.opacity(0.45), size: g.size.width * 1.1,
-                         x: g.size.width * (0.85 + 0.12 * cos(t * 0.13)), y: g.size.height * (0.62 + 0.12 * sin(t * 0.19)))
-                    blob(Theme.idleGlow.opacity(0.35), size: g.size.width,
-                         x: g.size.width * (0.4 + 0.2 * sin(t * 0.11 + 2)), y: g.size.height * (0.95 + 0.05 * cos(t * 0.15)))
+                    p.bg
+                    if motion {
+                        patch(size: g.size.width * 1.2,
+                              x: g.size.width * (0.2 + 0.18 * sin(t * 0.21)),
+                              y: g.size.height * (0.2 + 0.10 * cos(t * 0.17)), opacity: 0.30)
+                        patch(size: g.size.width * 1.0,
+                              x: g.size.width * (0.85 + 0.12 * cos(t * 0.13)),
+                              y: g.size.height * (0.72 + 0.12 * sin(t * 0.19)), opacity: 0.20)
+                    }
+                    Grain(opacity: p.isDark ? 0.07 : 0.10)
                 }
             }
             .ignoresSafeArea()
         }
     }
 
-    private func blob(_ color: Color, size: CGFloat, x: CGFloat, y: CGFloat) -> some View {
+    private func patch(size: CGFloat, x: CGFloat, y: CGFloat, opacity: Double) -> some View {
         Circle()
-            .fill(color)
+            .fill(p.glow.opacity(opacity))
             .frame(width: size, height: size)
-            .blur(radius: 90)
+            .blur(radius: 80)
             .position(x: x, y: y)
     }
 }
 
 // MARK: - Rows
 
-private let lyricFont = Font.system(size: 30, weight: .heavy, design: .rounded)
-
 private struct StaticWords: View {
     let words: [WordTiming]
+    let style: LyricsStyle
+    @Environment(\.palette) private var p
+
     var body: some View {
-        FlowLayout(spacing: 8, lineSpacing: 4) {
+        FlowLayout(spacing: style.size * 0.28, lineSpacing: 4, centered: style.centered) {
             ForEach(words) { w in
-                Text(w.text).font(lyricFont).foregroundStyle(Theme.ink)
+                Text(w.text).font(style.font).foregroundStyle(p.fg)
             }
         }
     }
 }
 
-/// The line being sung: each word fills left to right as its (estimated) time passes.
+/// The line being sung: each word fills left to right as its (estimated or real) time passes.
 private struct CurrentWords: View {
     let words: [WordTiming]
     let swell: Bool            // held words grow slightly; only when the timings are real
+    let style: LyricsStyle
     let position: () -> Double
+    @Environment(\.palette) private var p
 
     var body: some View {
         TimelineView(.animation) { _ in
             let t = position()
-            FlowLayout(spacing: 8, lineSpacing: 4) {
+            FlowLayout(spacing: style.size * 0.28, lineSpacing: 4, centered: style.centered) {
                 ForEach(words) { w in
-                    let p = w.progress(at: t)
-                    let held = swell && (w.end - w.start) > 0.9 && p > 0 && p < 1
+                    let progress = w.progress(at: t)
+                    let held = swell && style.motion && (w.end - w.start) > 0.9 && progress > 0 && progress < 1
                     Text(w.text)
-                        .font(lyricFont)
-                        .foregroundStyle(Theme.ink.opacity(0.32))
+                        .font(style.font)
+                        .foregroundStyle(p.fg.opacity(0.32))
                         .overlay(alignment: .leading) {
                             Text(w.text)
-                                .font(lyricFont)
-                                .foregroundStyle(Theme.ink)
+                                .font(style.font)
+                                .foregroundStyle(p.fg)
                                 .mask(alignment: .leading) {
-                                    Rectangle().scaleEffect(x: p, y: 1, anchor: .leading)
+                                    Rectangle().scaleEffect(x: progress, y: 1, anchor: .leading)
                                 }
                         }
-                        .shadow(color: Theme.ink.opacity(p > 0 && p < 1 ? 0.55 : 0), radius: 10)
-                        .offset(y: p > 0 && p < 1 ? -1.5 : 0)
-                        .scaleEffect(held ? 1 + 0.06 * CGFloat(sin(Double(p) * .pi)) : 1, anchor: .bottom)
+                        .scaleEffect(held ? 1 + 0.06 * CGFloat(sin(Double(progress) * .pi)) : 1, anchor: .bottom)
                 }
             }
         }
@@ -132,8 +176,10 @@ private struct CurrentWords: View {
 private struct LyricRow: View {
     let line: LyricLine
     let distance: Int          // line index minus current index
+    let style: LyricsStyle
     let position: () -> Double
     let onTap: () -> Void
+    @Environment(\.palette) private var p
 
     private var isCurrent: Bool { distance == 0 }
 
@@ -146,20 +192,20 @@ private struct LyricRow: View {
     var body: some View {
         Group {
             if line.words.isEmpty {
-                Text("• • •")
-                    .font(lyricFont)
-                    .foregroundStyle(Theme.ink)
+                Text("· · ·")
+                    .font(style.font)
+                    .foregroundStyle(p.fg)
                     .opacity(isCurrent ? 1 : 0.35)
-            } else if isCurrent {
-                CurrentWords(words: line.words, swell: line.hasWordTiming, position: position)
+            } else if isCurrent && style.karaoke {
+                CurrentWords(words: line.words, swell: line.hasWordTiming, style: style, position: position)
             } else {
-                StaticWords(words: line.words)
+                StaticWords(words: line.words, style: style)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .scaleEffect(isCurrent ? 1 : 0.93, anchor: .leading)
+        .frame(maxWidth: .infinity, alignment: style.frameAlignment)
+        .scaleEffect(isCurrent ? 1 : 0.93, anchor: style.anchor)
         .opacity(opacity)
-        .blur(radius: isCurrent ? 0 : min(Double(abs(distance)), 5) * 0.9)
+        .blur(radius: isCurrent ? 0 : min(Double(abs(distance)), 5) * 0.9 * style.blur)
         .animation(.easeInOut(duration: 0.45), value: distance)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
@@ -170,6 +216,7 @@ private struct LyricRow: View {
 
 private struct SyncedLyricsView: View {
     let lines: [LyricLine]
+    let style: LyricsStyle
     let position: () -> Double
     let canSeek: Bool
     let seek: (Double) -> Void
@@ -183,10 +230,10 @@ private struct SyncedLyricsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: style.horizontal, spacing: style.spacing) {
                     Color.clear.frame(height: 90)
                     ForEach(lines) { line in
-                        LyricRow(line: line, distance: line.id - currentIndex, position: position) {
+                        LyricRow(line: line, distance: line.id - currentIndex, style: style, position: position) {
                             guard canSeek else { return }
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             seek(line.time)
@@ -219,20 +266,21 @@ private struct SyncedLyricsView: View {
     }
 }
 
-// MARK: - Tab
+// MARK: - Screen
 
-struct LyricsTab: View {
+struct LyricsScreen: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
-    @ObservedObject var tinter: ArtworkTinter
-    @StateObject private var session = LyricsSession()
+    @ObservedObject var session: LyricsSession
+    @Binding var showLook: Bool
+    @Environment(\.palette) private var p
 
     private var offset: Double { settings.config.lyricsOffset }
+    private var style: LyricsStyle { LyricsStyle(settings.config) }
 
     var body: some View {
         ZStack(alignment: .top) {
-            LyricsBackground(glow: tinter.glow)
-
+            LyricsBackground(motion: settings.config.lyricsMotion)
             VStack(spacing: 0) {
                 header
                 content
@@ -253,39 +301,49 @@ struct LyricsTab: View {
                         image.resizable().scaledToFill()
                     } else {
                         ZStack {
-                            Color.white.opacity(0.12)
-                            Image(systemName: "music.note").foregroundStyle(.secondary)
+                            p.panel
+                            Image(systemName: "music.note").foregroundStyle(p.muted)
                         }
                     }
                 }
-                .frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .frame(width: 48, height: 48)
+                .clipped()
+                .overlay(Rectangle().strokeBorder(p.line, lineWidth: 1.5))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title).font(Theme.title(17)).lineLimit(1)
-                    Text(t.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(t.title).font(Face.display(22)).foregroundStyle(p.fg).lineLimit(1)
+                    Text(t.artist + (t.isPlaying ? "" : " · paused"))
+                        .font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
                     if !session.timingNote.isEmpty {
-                        Text(session.timingNote).font(.caption2).foregroundStyle(.secondary)
+                        Text(session.timingNote.lowercased()).font(Face.mono(10)).foregroundStyle(p.muted)
                     }
                 }
             } else {
-                Text("Lyrics").font(Theme.title(28))
+                Text("Lyrics").font(Face.display(36)).foregroundStyle(p.fg)
             }
-            Spacer()
+            Spacer(minLength: 8)
+
+            Button { showLook = true } label: {
+                Text("Aa").font(Face.display(20)).foregroundStyle(p.fg)
+                    .frame(width: 42, height: 42)
+                    .overlay(Rectangle().strokeBorder(p.line, lineWidth: 1.5))
+            }
+            .buttonStyle(.plain)
+
             Menu {
                 Button("Lyrics earlier (-0.25 s)") { settings.config.lyricsOffset -= 0.25 }
                 Button("Lyrics later (+0.25 s)") { settings.config.lyricsOffset += 0.25 }
                 Button("Reset timing") { settings.config.lyricsOffset = 0 }
                 Text(String(format: "Timing offset: %+.2f s", offset))
             } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.title3)
-                    .frame(width: 40, height: 40)
+                Image(systemName: "slider.horizontal.3").foregroundStyle(p.fg)
+                    .frame(width: 42, height: 42)
+                    .overlay(Rectangle().strokeBorder(p.line, lineWidth: 1.5))
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
     }
 
     // MARK: body states
@@ -294,13 +352,14 @@ struct LyricsTab: View {
     private var content: some View {
         switch session.state {
         case .idle:
-            message(icon: "music.note.list", title: "Nothing playing",
+            message(title: "Nothing playing",
                     detail: "Play a song in Apple Music or Spotify and its lyrics appear here.")
         case .loading:
-            VStack { Spacer(); ProgressView(); Spacer() }
+            VStack { Spacer(); ProgressView().tint(p.fg); Spacer() }
         case .synced(let lines):
             SyncedLyricsView(
                 lines: lines,
+                style: style,
                 position: { session.position() + offset },
                 canSeek: session.track?.source == .appleMusic,
                 seek: { session.seek(to: $0 - offset) }
@@ -310,37 +369,85 @@ struct LyricsTab: View {
         case .plain(let text):
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("These lyrics are not time-synced.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Text("these lyrics are not time-synced").font(Face.mono(11)).foregroundStyle(p.muted)
                     Text(text)
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Theme.ink)
+                        .font(.system(size: max(style.size * 0.72, 18), weight: .semibold, design: style.design))
+                        .foregroundStyle(p.fg)
+                        .multilineTextAlignment(style.centered ? .center : .leading)
                 }
                 .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: style.frameAlignment)
             }
         case .instrumental:
-            message(icon: "waveform", title: "Instrumental", detail: "This song has no lyrics.")
+            message(title: "Instrumental", detail: "This song has no lyrics.")
         case .notFound:
-            message(icon: "text.badge.xmark", title: "No lyrics found",
-                    detail: "The free lyrics database doesn't have this song yet.")
+            message(title: "No lyrics found", detail: "The free lyrics database doesn't have this song yet.")
         case .failed(let why):
-            message(icon: "wifi.exclamationmark", title: "Couldn't load lyrics", detail: why + ". Retrying.")
+            message(title: "Couldn't load lyrics", detail: why + ". Retrying.")
         }
     }
 
-    private func message(icon: String, title: String, detail: String) -> some View {
-        VStack(spacing: 12) {
+    private func message(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             Spacer()
-            Image(systemName: icon).font(.system(size: 34)).foregroundStyle(.secondary)
-            Text(title).font(Theme.title(24))
-            Text(detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
+            Text(title).font(Face.display(40)).foregroundStyle(p.fg)
+            Text(detail).font(.system(size: 16)).foregroundStyle(p.muted)
             Spacer()
         }
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Look sheet
+
+struct LyricsLookSheet: View {
+    @ObservedObject var settings: SettingsStore
+    @Environment(\.palette) private var p
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack {
+                        Text("Lyrics look").font(Face.display(34)).foregroundStyle(p.fg)
+                        Spacer()
+                        Button("Done") { dismiss() }
+                            .font(Face.mono(14))
+                            .foregroundStyle(p.fg)
+                    }
+
+                    Panel(title: "type") {
+                        SliderRow(title: "Size", value: $settings.config.lyricsFontSize, range: 22...42, step: 1, format: "%.0f pt")
+                        PickerRow(title: "typeface", selection: $settings.config.lyricsFontDesign,
+                                  options: [("rounded", "Rounded"), ("default", "Standard"), ("serif", "Serif"), ("mono", "Mono")])
+                        PickerRow(title: "alignment", selection: $settings.config.lyricsAlignment,
+                                  options: [("left", "Left"), ("center", "Center")])
+                        SliderRow(title: "Line spacing", value: $settings.config.lyricsLineSpacing, range: 10...36, step: 2, format: "%.0f pt")
+                    }
+
+                    Panel(title: "effects") {
+                        SliderRow(title: "Blur on other lines", value: $settings.config.lyricsBlur, range: 0...2, step: 0.25, format: "%.2fx")
+                        ToggleRow(title: "Word-by-word fill",
+                                  detail: "Off lights the whole line at once",
+                                  isOn: $settings.config.lyricsKaraoke)
+                        ToggleRow(title: "Motion",
+                                  detail: "Drifting background and held-word swell",
+                                  isOn: $settings.config.lyricsMotion)
+                    }
+
+                    Panel(title: "timing", note: "Positive makes lyrics later, negative earlier.") {
+                        SliderRow(title: "Offset", value: $settings.config.lyricsOffset, range: -2...2, step: 0.05, format: "%+.2f s")
+                        ActionRow(title: "Reset timing", disabled: settings.config.lyricsOffset == 0) {
+                            settings.config.lyricsOffset = 0
+                        }
+                    }
+                }
+                .padding(20)
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

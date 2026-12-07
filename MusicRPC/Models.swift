@@ -22,15 +22,23 @@ final class SettingsStore: ObservableObject {
     }
 }
 
+/// Values the app ships with. The Spotify Client ID and the GitHub repository are fixed (not editable in the app).
+enum AppDefaults {
+    static let spotifyClientID = "873afc094816490fac364a36cbc31006"
+    static let githubRepo = "https://github.com/VanillaShakeOwO/MusicRPC"
+}
+
 struct RPCConfig: Codable {
     var enabled: Bool = true
     var showAppleMusic: Bool = true
     var showSpotify: Bool = false
-    var spotifyClientID: String = ""
+    var spotifyClientID: String = AppDefaults.spotifyClientID
     var applicationID: String = ""
     var status: String = "online"
     
-    var activityName: String = "Music"
+    // The activity name is what Discord shows next to "Listening to" in the member list and DM list (the mini
+    // presence), so it defaults to the artist.
+    var activityName: String = "{artist}"
     var details: String = "{title}"
     var state: String = "{artist}"
     var largeText: String = "{album}"
@@ -50,7 +58,7 @@ struct RPCConfig: Codable {
 
     // Automatic animated artwork for Apple Music (converted on the phone, hosted in the user's GitHub repo)
     var motionAutoEnabled: Bool = false
-    var githubRepo: String = ""
+    var githubRepo: String = AppDefaults.githubRepo
     var githubBranch: String = "main"
     var githubFolder: String = "artwork"
     var motionAPIBase: String = "https://artwork.m8tec.top"
@@ -62,6 +70,20 @@ struct RPCConfig: Codable {
     // Lyrics screen: shifts every line earlier (negative) or later (positive), in seconds.
     var lyricsOffset: Double = 0
 
+    // What the presence says while a song is paused (appended to line 2). Empty = nothing added.
+    var pausedLabel: String = "Paused"
+
+    // Lyrics look
+    var lyricsFontSize: Double = 30
+    var lyricsFontDesign: String = "rounded"      // rounded | default | serif | mono
+    var lyricsAlignment: String = "left"          // left | center
+    var lyricsLineSpacing: Double = 20
+    var lyricsBlur: Double = 1.0                  // 0 = none, 2 = strong
+    var lyricsKaraoke: Bool = true                // words fill as they are sung; off = the whole line lights up
+    var lyricsMotion: Bool = true                 // drifting background and held-word swell
+
+    var configVersion: Int = 2
+
     init() {}
 
     // Every key is optional when decoding, so settings saved by older versions of the app
@@ -72,6 +94,8 @@ struct RPCConfig: Codable {
         case showArtwork, showTimestamps, showSmallBadge, smallBadgeText, appleMusicAssetKey, spotifyAssetKey
         case animatedArtworkEnabled, animatedArtworkURL, animatedArtworkFallbackToStatic
         case motionAutoEnabled, githubRepo, githubBranch, githubFolder, motionAPIBase, hostLocalCovers, lyricsOffset
+        case pausedLabel, lyricsFontSize, lyricsFontDesign, lyricsAlignment, lyricsLineSpacing, lyricsBlur
+        case lyricsKaraoke, lyricsMotion, configVersion
     }
 
     init(from decoder: Decoder) throws {
@@ -80,10 +104,15 @@ struct RPCConfig: Codable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
         showAppleMusic = try c.decodeIfPresent(Bool.self, forKey: .showAppleMusic) ?? d.showAppleMusic
         showSpotify = try c.decodeIfPresent(Bool.self, forKey: .showSpotify) ?? d.showSpotify
-        spotifyClientID = try c.decodeIfPresent(String.self, forKey: .spotifyClientID) ?? d.spotifyClientID
+        spotifyClientID = AppDefaults.spotifyClientID   // fixed; any stored value is ignored
         applicationID = try c.decodeIfPresent(String.self, forKey: .applicationID) ?? d.applicationID
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? d.status
-        activityName = try c.decodeIfPresent(String.self, forKey: .activityName) ?? d.activityName
+        let version = try c.decodeIfPresent(Int.self, forKey: .configVersion) ?? 1
+        var name = try c.decodeIfPresent(String.self, forKey: .activityName) ?? d.activityName
+        // Older versions defaulted to "Music". Move those to the artist so the mini presence shows it,
+        // but leave a name the user wrote themselves alone.
+        if version < 2, ["", "Music", "{app}", "Listening to Music"].contains(name) { name = d.activityName }
+        activityName = name
         details = try c.decodeIfPresent(String.self, forKey: .details) ?? d.details
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? d.state
         largeText = try c.decodeIfPresent(String.self, forKey: .largeText) ?? d.largeText
@@ -98,30 +127,24 @@ struct RPCConfig: Codable {
         animatedArtworkURL = try c.decodeIfPresent(String.self, forKey: .animatedArtworkURL) ?? d.animatedArtworkURL
         animatedArtworkFallbackToStatic = try c.decodeIfPresent(Bool.self, forKey: .animatedArtworkFallbackToStatic) ?? d.animatedArtworkFallbackToStatic
         motionAutoEnabled = try c.decodeIfPresent(Bool.self, forKey: .motionAutoEnabled) ?? d.motionAutoEnabled
-        githubRepo = try c.decodeIfPresent(String.self, forKey: .githubRepo) ?? d.githubRepo
+        githubRepo = AppDefaults.githubRepo             // fixed; any stored value is ignored
         githubBranch = try c.decodeIfPresent(String.self, forKey: .githubBranch) ?? d.githubBranch
         githubFolder = try c.decodeIfPresent(String.self, forKey: .githubFolder) ?? d.githubFolder
         motionAPIBase = try c.decodeIfPresent(String.self, forKey: .motionAPIBase) ?? d.motionAPIBase
         hostLocalCovers = try c.decodeIfPresent(Bool.self, forKey: .hostLocalCovers) ?? d.hostLocalCovers
         lyricsOffset = try c.decodeIfPresent(Double.self, forKey: .lyricsOffset) ?? d.lyricsOffset
+        pausedLabel = try c.decodeIfPresent(String.self, forKey: .pausedLabel) ?? d.pausedLabel
+        lyricsFontSize = try c.decodeIfPresent(Double.self, forKey: .lyricsFontSize) ?? d.lyricsFontSize
+        lyricsFontDesign = try c.decodeIfPresent(String.self, forKey: .lyricsFontDesign) ?? d.lyricsFontDesign
+        lyricsAlignment = try c.decodeIfPresent(String.self, forKey: .lyricsAlignment) ?? d.lyricsAlignment
+        lyricsLineSpacing = try c.decodeIfPresent(Double.self, forKey: .lyricsLineSpacing) ?? d.lyricsLineSpacing
+        lyricsBlur = try c.decodeIfPresent(Double.self, forKey: .lyricsBlur) ?? d.lyricsBlur
+        lyricsKaraoke = try c.decodeIfPresent(Bool.self, forKey: .lyricsKaraoke) ?? d.lyricsKaraoke
+        lyricsMotion = try c.decodeIfPresent(Bool.self, forKey: .lyricsMotion) ?? d.lyricsMotion
+        configVersion = 2
     }
 
     private static let defaults = RPCConfig()
-}
-
-struct RPCTheme: Identifiable, Hashable {
-    let id = UUID()
-    let name: String
-    let activityName: String
-    let details: String
-    let state: String
-    let largeText: String
-    
-    static let presets: [RPCTheme] = [
-        RPCTheme(name: "Minimalist", activityName: "Listening to Music", details: "{title}", state: "{artist}", largeText: "{album}"),
-        RPCTheme(name: "Gamer Vibe", activityName: "Vibing to {app}", details: "🎵 {title}", state: "👤 {artist}", largeText: "High Quality Audio"),
-        RPCTheme(name: "Detailed Streamer", activityName: "{app} Audio Stream", details: "{title} by {artist}", state: "Album: {album}", largeText: "Playing Live")
-    ]
 }
 
 enum MusicSource: String, Codable {
@@ -141,6 +164,13 @@ struct Track: Identifiable, Equatable {
     let durationMs: Int
     let source: MusicSource
     var albumArtist: String? = nil
+
+    /// The same song, frozen: used when the player reports nothing playing and we assume it was paused.
+    func pausedCopy() -> Track {
+        Track(title: title, artist: artist, album: album, artworkURL: artworkURL,
+              animatedArtworkURL: animatedArtworkURL, isPlaying: false, positionMs: positionMs,
+              durationMs: durationMs, source: source, albumArtist: albumArtist)
+    }
 }
 
 

@@ -21,6 +21,11 @@ final class RPCEngine: ObservableObject {
     private var lastSignature: String?
     private var lastStartMs = 0
     private var artworkRetryAt: Date?
+    private var lastPlayingAt = Date()
+    private var lastPlayingSource: MusicSource = .appleMusic
+    private var lastSpotify: Track?
+    /// After this long without anything playing, a paused song is dropped from Discord.
+    private static let pauseWindow: TimeInterval = 30 * 60
     private let animatedValidator = AnimatedArtworkValidator()
     private let motion = MotionArtworkService()
     private let coverHost = CoverHostService()
@@ -50,6 +55,7 @@ final class RPCEngine: ObservableObject {
         running = true
         statusMessage = "Starting…"
         lastSignature = nil
+        lastPlayingAt = Date()
         keepAlive.start()                                   // keeps the app alive in the background
         Task { _ = await AppleMusicSource.requestAccess() } // asks for Apple Music permission
         gateway.connect(token: t)
@@ -69,6 +75,7 @@ final class RPCEngine: ObservableObject {
         keepAlive.stop()
         gateway.disconnect()
         currentTrack = nil
+        lastSpotify = nil
         lastSignature = nil
         artworkRetryAt = nil
         artworkStatus = ""
@@ -84,9 +91,29 @@ final class RPCEngine: ObservableObject {
             return
         }
 
+        var apple: Track?
+        var spotifyTrack: Track?
+        if c.showAppleMusic { apple = await AppleMusicSource.current() }
+        if apple?.isPlaying != true, c.showSpotify { spotifyTrack = await pollSpotify(c) }
+
         var found: Track?
-        if c.showAppleMusic, let t = await AppleMusicSource.current(), t.isPlaying { found = t }
-        if found == nil, c.showSpotify { found = await pollSpotify(c) }
+        if let a = apple, a.isPlaying {
+            found = a
+        } else if let s = spotifyTrack, s.isPlaying {
+            found = s
+        } else {
+            // Nothing is playing: keep the last song up as "paused", preferring the player that played last.
+            let candidates = lastPlayingSource == .spotify ? [spotifyTrack, apple] : [apple, spotifyTrack]
+            found = candidates.compactMap { $0 }.first
+        }
+        if let f = found {
+            if f.isPlaying {
+                lastPlayingAt = Date()
+                lastPlayingSource = f.source
+            } else if Date().timeIntervalSince(lastPlayingAt) > Self.pauseWindow {
+                found = nil          // quiet for a long time: stop showing it
+            }
+        }
         if found != nil, found?.source != .spotify { spotifyStatus = "" }
 
         currentTrack = found
@@ -100,7 +127,7 @@ final class RPCEngine: ObservableObject {
             sendClear(c)
             return
         }
-        statusMessage = "\(track.source.rawValue): \(track.title) - \(track.artist)"
+        statusMessage = "\(track.source.rawValue): \(track.title) - \(track.artist)" + (track.isPlaying ? "" : " (paused)")
 
         let nowMs = Int(Date().timeIntervalSince1970 * 1000)
         let startMs = nowMs - track.positionMs
@@ -108,9 +135,11 @@ final class RPCEngine: ObservableObject {
         // Only talk to Discord when the song, the settings, or the playback position (a seek) changed.
         // The static artwork URL is part of the signature so presence is refreshed as soon as a
         // lookup that failed earlier succeeds. A failed Discord asset upload is retried after 30 s.
-        let sig = "\(track.source.rawValue)|\(track.title)|\(track.artist)|\(track.album)|\(track.artworkURL?.absoluteString ?? "-")|\(c)"
+        let sig = "\(track.source.rawValue)|\(track.title)|\(track.artist)|\(track.album)|\(track.artworkURL?.absoluteString ?? "-")|\(track.isPlaying)|\(c)"
         let retryDue = artworkRetryAt.map { Date() >= $0 } ?? false
-        if sig == lastSignature, abs(startMs - lastStartMs) < 4000, !retryDue { return }
+        // A paused song has no moving position, so only a playing one can have been "seeked".
+        let moved = track.isPlaying && abs(startMs - lastStartMs) >= 4000
+        if sig == lastSignature, !moved, !retryDue { return }
         lastSignature = sig
         lastStartMs = startMs
 
@@ -132,21 +161,34 @@ final class RPCEngine: ObservableObject {
                     smallKey = c.appleMusicAssetKey
                 }
             } else {
-                smallKey = c.spotifyAssetKey
+                // Spotify's official app icon (from Apple's App Store lookup), registered as an external asset.
+                if !c.applicationID.isEmpty, let iconURL = await SpotifySource.appIconURL() {
+                    smallKey = await externalAsset(iconURL, appID: c.applicationID)
+                }
+                // Fall back to an asset the user uploaded themselves, if there is one.
+                if smallKey == nil, !c.spotifyAssetKey.isEmpty {
+                    smallKey = c.spotifyAssetKey
+                }
             }
         }
+
+        // Paused songs show a label on line 2 and no moving progress bar.
+        let paused = !track.isPlaying
+        var stateText = format(c.state, track)
+        let pausedLabel = c.pausedLabel.trimmingCharacters(in: .whitespaces)
+        if paused, !pausedLabel.isEmpty { stateText += stateText.isEmpty ? pausedLabel : " · " + pausedLabel }
 
         let payload = PresencePayload(
             applicationID: c.applicationID,
             name: c.activityName.isEmpty ? "Music" : format(c.activityName, track),
             details: format(c.details, track),
-            state: format(c.state, track),
+            state: stateText,
             largeImage: large.key,
             largeText: format(c.largeText, track),
             smallImage: smallKey,
             smallText: c.showSmallBadge ? format(c.smallBadgeText, track) : nil,
-            startTimestamp: c.showTimestamps ? startMs : nil,
-            endTimestamp: c.showTimestamps && track.durationMs > 0 ? startMs + track.durationMs : nil,
+            startTimestamp: c.showTimestamps && !paused ? startMs : nil,
+            endTimestamp: c.showTimestamps && !paused && track.durationMs > 0 ? startMs + track.durationMs : nil,
             status: c.status
         )
 
@@ -183,8 +225,8 @@ final class RPCEngine: ObservableObject {
                     case .unavailable(let why):
                         notes.append(why)
                     case .startNeeded:
-                        if githubToken.isEmpty || c.githubRepo.trimmingCharacters(in: .whitespaces).isEmpty {
-                            notes.append("Automatic animated artwork needs a GitHub repo and token")
+                        if githubToken.isEmpty {
+                            notes.append("Automatic animated artwork needs a GitHub token")
                         } else if await motion.enqueue(key) {
                             launchMotionJob(key: key, artist: artist, album: track.album, c: c)
                             notes.append("Creating animated artwork for this album")
@@ -250,8 +292,8 @@ final class RPCEngine: ObservableObject {
             case .unavailable(let why):
                 prefix += why + ". "
             case .startNeeded:
-                if githubToken.isEmpty || c.githubRepo.trimmingCharacters(in: .whitespaces).isEmpty {
-                    prefix += "Add a GitHub repo and token (Style tab) to show covers Apple's catalog doesn't have. "
+                if githubToken.isEmpty {
+                    prefix += "Add a GitHub token (Style tab) to show covers Apple's catalog doesn't have. "
                 } else if let jpeg = AppleMusicSource.localArtworkJPEG() {
                     if await coverHost.enqueue(key) {
                         launchCoverJob(key: key, jpeg: jpeg, c: c)
@@ -280,7 +322,7 @@ final class RPCEngine: ObservableObject {
     }
 
     private func launchCoverJob(key: String, jpeg: Data, c: RPCConfig) {
-        let cfg = CoverHostConfig(repo: c.githubRepo, branch: c.githubBranch, folder: c.githubFolder, token: githubToken)
+        let cfg = CoverHostConfig(repo: AppDefaults.githubRepo, branch: c.githubBranch, folder: c.githubFolder, token: githubToken)
         Task { [weak self] in
             guard let self else { return }
             await self.coverHost.process(key: key, jpeg: jpeg, cfg: cfg)
@@ -298,7 +340,7 @@ final class RPCEngine: ObservableObject {
     }
 
     private func launchMotionJob(key: String, artist: String, album: String, c: RPCConfig) {
-        let cfg = MotionConfig(apiBase: c.motionAPIBase, repo: c.githubRepo,
+        let cfg = MotionConfig(apiBase: c.motionAPIBase, repo: AppDefaults.githubRepo,
                                branch: c.githubBranch, folder: c.githubFolder, token: githubToken)
         Task { [weak self] in
             guard let self else { return }
@@ -325,28 +367,30 @@ final class RPCEngine: ObservableObject {
 
     /// Polls Spotify and records, in plain words, why nothing came back (shown in Connections and Live).
     private func pollSpotify(_ c: RPCConfig) async -> Track? {
-        guard !c.spotifyClientID.isEmpty else {
-            spotifyStatus = "Add your Spotify Client ID in Connections"
-            return nil
-        }
         guard spotify.loggedIn else {
             spotifyStatus = "Log in to Spotify in Connections"
             return nil
         }
-        guard let token = await spotify.accessToken(clientID: c.spotifyClientID) else {
+        guard let token = await spotify.accessToken(clientID: AppDefaults.spotifyClientID) else {
             spotifyStatus = "Your Spotify login expired. Log in again"
             return nil
         }
         switch await SpotifySource.poll(token: token) {
         case .playing(let t):
+            lastSpotify = t
             spotifyStatus = "Spotify is connected and playing"
             return t
-        case .paused:
+        case .paused(let t):
+            lastSpotify = t
             spotifyStatus = "Spotify is paused"
-            return nil
+            return t
         case .idle(let why):
+            // Spotify reports no playback: assume the last song is paused.
+            spotifyStatus = why + ". Showing the last song as paused"
+            return lastSpotify?.pausedCopy()
+        case .failed(let why):
             spotifyStatus = why
-            return nil
+            return lastSpotify?.pausedCopy()
         }
     }
 

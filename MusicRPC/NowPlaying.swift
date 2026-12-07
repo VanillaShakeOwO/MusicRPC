@@ -68,7 +68,7 @@ enum AppleMusicSource {
 
     static func current() async -> Track? {
         let player = MPMusicPlayerController.systemMusicPlayer
-        guard let item = player.nowPlayingItem else { return nil }
+        guard let item = player.nowPlayingItem, player.playbackState != .stopped else { return nil }
         
         let title = item.title ?? "Unknown Title"
         let artist = item.artist ?? "Unknown Artist"
@@ -250,10 +250,42 @@ enum AppleMusicSource {
 enum SpotifyPoll {
     case playing(Track)
     case paused(Track)
-    case idle(String)     // why there is nothing to show
+    case idle(String)     // Spotify answered, and nothing is playing (the song is assumed to be paused)
+    case failed(String)   // couldn't ask, or Spotify refused; keeps the last song on screen as paused
 }
 
 enum SpotifySource {
+    private static var cachedIconURL: URL?
+    private static var didResolveIcon = false
+
+    private struct LookupResponse: Decodable { let results: [LookupResult] }
+    private struct LookupResult: Decodable {
+        let artworkUrl512: String?
+        let artworkUrl100: String?
+    }
+
+    /// The official Spotify app icon from Apple's App Store lookup, used as the small badge. Looked up once.
+    static func appIconURL() async -> URL? {
+        if didResolveIcon { return cachedIconURL }
+        var components = URLComponents(string: "https://itunes.apple.com/lookup")!
+        components.queryItems = [
+            URLQueryItem(name: "id", value: "324684580"),   // Spotify's App Store ID
+            URLQueryItem(name: "entity", value: "software")
+        ]
+        guard let url = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(LookupResponse.self, from: data),
+              let result = decoded.results.first,
+              let art = result.artworkUrl512 ?? result.artworkUrl100,
+              let icon = URL(string: art) else {
+            return nil            // not cached: a network blip shouldn't remove the badge for the whole session
+        }
+        cachedIconURL = icon
+        didResolveIcon = true
+        return icon
+    }
+
     /// Asks Spotify what is playing and explains every way that can come back empty, so a silent failure
     /// shows up as a readable message in the app instead of "the RPC just doesn't appear".
     static func poll(token: String) async -> SpotifyPoll {
@@ -263,23 +295,23 @@ enum SpotifySource {
 
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse else {
-            return .idle("Couldn't reach Spotify")
+            return .failed("Couldn't reach Spotify")
         }
         switch http.statusCode {
         case 200: break
         case 204: return .idle("Spotify says nothing is playing. Press play in Spotify (a Private Session hides playback)")
-        case 401: return .idle("Spotify rejected the login. Log in to Spotify again")
+        case 401: return .failed("Spotify rejected the login. Log in to Spotify again")
         case 403:
             let endpointError = spotifyErrorMessage(data)
             let profile = await SpotifyProfileProbe.shared.check(token: token)
             let detail = endpointError.map { ": \($0)" } ?? ""
-            return .idle("Spotify returned 403 for currently-playing\(detail). Profile check: \(profile). Check the app owner's Premium status, Development Mode allowlist, and app access in Spotify Dashboard.")
-        case 429: return .idle("Spotify is rate limiting requests, retrying")
-        default: return .idle("Spotify error (HTTP \(http.statusCode))")
+            return .failed("Spotify returned 403 for currently-playing\(detail). Profile check: \(profile). Check the app owner's Premium status, Development Mode allowlist, and app access in Spotify Dashboard.")
+        case 429: return .failed("Spotify is rate limiting requests, retrying")
+        default: return .failed("Spotify error (HTTP \(http.statusCode))")
         }
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return .idle("Couldn't read Spotify's answer")
+            return .failed("Couldn't read Spotify's answer")
         }
         if let kind = json["currently_playing_type"] as? String, kind != "track" {
             return .idle("Spotify is playing an ad or a podcast, not a song")
@@ -338,7 +370,7 @@ enum SpotifySource {
     static func current(token: String) async -> Track? {
         switch await poll(token: token) {
         case .playing(let t), .paused(let t): return t
-        case .idle: return nil
+        case .idle, .failed: return nil
         }
     }
 }

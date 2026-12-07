@@ -6,7 +6,6 @@ struct MusicRPCApp: App {
     @StateObject private var engine: RPCEngine
 
     init() {
-        Appearance.apply()
         let store = SettingsStore()
         _settings = StateObject(wrappedValue: store)
         _engine = StateObject(wrappedValue: RPCEngine(settings: store))
