@@ -85,56 +85,16 @@ struct FlowLayout: Layout {
     }
 }
 
-// MARK: - Background
-
-/// The cover's color as a flat field with grain. With motion on, two soft patches of lighter color drift slowly.
-struct LyricsBackground: View {
-    let motion: Bool
-    @Environment(\.palette) private var p
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let animate = motion && !reduceMotion
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animate)) { ctx in
-            let t = animate ? ctx.date.timeIntervalSinceReferenceDate : 0
-            GeometryReader { g in
-                ZStack {
-                    p.bg
-                    if motion {
-                        patch(size: g.size.width * 1.2,
-                              x: g.size.width * (0.2 + 0.18 * sin(t * 0.21)),
-                              y: g.size.height * (0.2 + 0.10 * cos(t * 0.17)), opacity: 0.30)
-                        patch(size: g.size.width * 1.0,
-                              x: g.size.width * (0.85 + 0.12 * cos(t * 0.13)),
-                              y: g.size.height * (0.72 + 0.12 * sin(t * 0.19)), opacity: 0.20)
-                    }
-                    Grain(opacity: p.isDark ? 0.07 : 0.10)
-                }
-            }
-            .ignoresSafeArea()
-        }
-    }
-
-    private func patch(size: CGFloat, x: CGFloat, y: CGFloat, opacity: Double) -> some View {
-        Circle()
-            .fill(p.glow.opacity(opacity))
-            .frame(width: size, height: size)
-            .blur(radius: 80)
-            .position(x: x, y: y)
-    }
-}
-
 // MARK: - Rows
 
 private struct StaticWords: View {
     let words: [WordTiming]
     let style: LyricsStyle
-    @Environment(\.palette) private var p
 
     var body: some View {
         FlowLayout(spacing: style.size * 0.28, lineSpacing: 4, centered: style.centered) {
             ForEach(words) { w in
-                Text(w.text).font(style.font).foregroundStyle(p.fg)
+                Text(w.text).font(style.font).foregroundStyle(Color.white)
             }
         }
     }
@@ -146,7 +106,6 @@ private struct CurrentWords: View {
     let swell: Bool            // held words grow slightly; only when the timings are real
     let style: LyricsStyle
     let position: () -> Double
-    @Environment(\.palette) private var p
 
     var body: some View {
         TimelineView(.animation) { _ in
@@ -157,11 +116,11 @@ private struct CurrentWords: View {
                     let held = swell && style.motion && (w.end - w.start) > 0.9 && progress > 0 && progress < 1
                     Text(w.text)
                         .font(style.font)
-                        .foregroundStyle(p.fg.opacity(0.32))
+                        .foregroundStyle(Color.white.opacity(0.32))
                         .overlay(alignment: .leading) {
                             Text(w.text)
                                 .font(style.font)
-                                .foregroundStyle(p.fg)
+                                .foregroundStyle(Color.white)
                                 .mask(alignment: .leading) {
                                     Rectangle().scaleEffect(x: progress, y: 1, anchor: .leading)
                                 }
@@ -179,7 +138,6 @@ private struct LyricRow: View {
     let style: LyricsStyle
     let position: () -> Double
     let onTap: () -> Void
-    @Environment(\.palette) private var p
 
     private var isCurrent: Bool { distance == 0 }
 
@@ -194,7 +152,7 @@ private struct LyricRow: View {
             if line.words.isEmpty {
                 Text("· · ·")
                     .font(style.font)
-                    .foregroundStyle(p.fg)
+                    .foregroundStyle(Color.white)
                     .opacity(isCurrent ? 1 : 0.35)
             } else if isCurrent && style.karaoke {
                 CurrentWords(words: line.words, swell: line.hasWordTiming, style: style, position: position)
@@ -272,22 +230,27 @@ struct LyricsScreen: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
     @ObservedObject var session: LyricsSession
-    @Binding var showLook: Bool
-    @Environment(\.palette) private var p
+    @State private var showLook = false
 
     private var offset: Double { settings.config.lyricsOffset }
     private var style: LyricsStyle { LyricsStyle(settings.config) }
+    private var cover: URL? { engine.coverURL ?? session.track?.artworkURL }
 
     var body: some View {
         ZStack(alignment: .top) {
-            LyricsBackground(motion: settings.config.lyricsMotion)
+            BlurredCover(url: cover, dim: 0.6, drift: settings.config.lyricsMotion)
             VStack(spacing: 0) {
                 header
                 content
             }
         }
+        // Light text over the dimmed cover.
+        .environment(\.colorScheme, .dark)
         .task {
             await session.run(config: { settings.config }, spotify: engine.spotify)
+        }
+        .sheet(isPresented: $showLook) {
+            LyricsAppearanceSheet(settings: settings)
         }
     }
 
@@ -296,49 +259,52 @@ struct LyricsScreen: View {
     private var header: some View {
         HStack(spacing: 12) {
             if let t = session.track {
-                AsyncImage(url: engine.coverURL ?? t.artworkURL) { phase in
+                AsyncImage(url: cover) { phase in
                     if case .success(let image) = phase {
                         image.resizable().scaledToFill()
                     } else {
                         ZStack {
-                            p.panel
-                            Image(systemName: "music.note").foregroundStyle(p.muted)
+                            Color.white.opacity(0.12)
+                            Image(systemName: "music.note").foregroundStyle(.secondary)
                         }
                     }
                 }
                 .frame(width: 48, height: 48)
-                .clipped()
-                .overlay(Rectangle().strokeBorder(p.line, lineWidth: 1.5))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(t.title).font(Face.display(22)).foregroundStyle(p.fg).lineLimit(1)
-                    Text(t.artist + (t.isPlaying ? "" : " · paused"))
-                        .font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
+                    Text(t.title).font(.headline).foregroundStyle(Color.white).lineLimit(1)
+                    Text(t.artist + (t.isPlaying ? "" : " · Paused"))
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     if !session.timingNote.isEmpty {
-                        Text(session.timingNote.lowercased()).font(Face.mono(10)).foregroundStyle(p.muted)
+                        Text(session.timingNote).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
             } else {
-                Text("Lyrics").font(Face.display(36)).foregroundStyle(p.fg)
+                Text("Lyrics").font(.largeTitle.bold()).foregroundStyle(Color.white)
             }
             Spacer(minLength: 8)
 
             Button { showLook = true } label: {
-                Text("Aa").font(Face.display(20)).foregroundStyle(p.fg)
-                    .frame(width: 42, height: 42)
-                    .overlay(Rectangle().strokeBorder(p.line, lineWidth: 1.5))
+                Image(systemName: "textformat.size")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
             }
             .buttonStyle(.plain)
+            .foregroundStyle(Color.white)
 
             Menu {
-                Button("Lyrics earlier (-0.25 s)") { settings.config.lyricsOffset -= 0.25 }
-                Button("Lyrics later (+0.25 s)") { settings.config.lyricsOffset += 0.25 }
-                Button("Reset timing") { settings.config.lyricsOffset = 0 }
+                Button("Lyrics Earlier (-0.25 s)") { settings.config.lyricsOffset -= 0.25 }
+                Button("Lyrics Later (+0.25 s)") { settings.config.lyricsOffset += 0.25 }
+                Button("Reset Timing") { settings.config.lyricsOffset = 0 }
                 Text(String(format: "Timing offset: %+.2f s", offset))
             } label: {
-                Image(systemName: "slider.horizontal.3").foregroundStyle(p.fg)
-                    .frame(width: 42, height: 42)
-                    .overlay(Rectangle().strokeBorder(p.line, lineWidth: 1.5))
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .foregroundStyle(Color.white)
             }
         }
         .padding(.horizontal, 20)
@@ -352,10 +318,10 @@ struct LyricsScreen: View {
     private var content: some View {
         switch session.state {
         case .idle:
-            message(title: "Nothing playing",
+            message(title: "Nothing Playing",
                     detail: "Play a song in Apple Music or Spotify and its lyrics appear here.")
         case .loading:
-            VStack { Spacer(); ProgressView().tint(p.fg); Spacer() }
+            VStack { Spacer(); ProgressView().tint(.white); Spacer() }
         case .synced(let lines):
             SyncedLyricsView(
                 lines: lines,
@@ -369,10 +335,10 @@ struct LyricsScreen: View {
         case .plain(let text):
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("these lyrics are not time-synced").font(Face.mono(11)).foregroundStyle(p.muted)
+                    Text("These lyrics are not time-synced.").font(.footnote).foregroundStyle(.secondary)
                     Text(text)
                         .font(.system(size: max(style.size * 0.72, 18), weight: .semibold, design: style.design))
-                        .foregroundStyle(p.fg)
+                        .foregroundStyle(Color.white)
                         .multilineTextAlignment(style.centered ? .center : .leading)
                 }
                 .padding(24)
@@ -381,72 +347,87 @@ struct LyricsScreen: View {
         case .instrumental:
             message(title: "Instrumental", detail: "This song has no lyrics.")
         case .notFound:
-            message(title: "No lyrics found", detail: "The free lyrics database doesn't have this song yet.")
+            message(title: "No Lyrics Found", detail: "The free lyrics database doesn't have this song yet.")
         case .failed(let why):
-            message(title: "Couldn't load lyrics", detail: why + ". Retrying.")
+            message(title: "Couldn't Load Lyrics", detail: why + ". Retrying.")
         }
     }
 
     private func message(title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(spacing: 8) {
             Spacer()
-            Text(title).font(Face.display(40)).foregroundStyle(p.fg)
-            Text(detail).font(.system(size: 16)).foregroundStyle(p.muted)
+            Text(title).font(.title2.bold()).foregroundStyle(Color.white)
+            Text(detail)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
             Spacer()
         }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 32)
+        .frame(maxWidth: .infinity)
     }
 }
 
-// MARK: - Look sheet
+// MARK: - Appearance
 
-struct LyricsLookSheet: View {
+struct LyricsAppearanceForm: View {
     @ObservedObject var settings: SettingsStore
-    @Environment(\.palette) private var p
+
+    var body: some View {
+        Form {
+            Section("Text") {
+                SliderRow(title: "Size", value: $settings.config.lyricsFontSize, range: 22...42, step: 1, format: "%.0f pt")
+                Picker("Typeface", selection: $settings.config.lyricsFontDesign) {
+                    Text("Rounded").tag("rounded")
+                    Text("Standard").tag("default")
+                    Text("Serif").tag("serif")
+                    Text("Mono").tag("mono")
+                }
+                Picker("Alignment", selection: $settings.config.lyricsAlignment) {
+                    Text("Left").tag("left")
+                    Text("Center").tag("center")
+                }
+                .pickerStyle(.segmented)
+                SliderRow(title: "Line Spacing", value: $settings.config.lyricsLineSpacing, range: 10...36, step: 2, format: "%.0f pt")
+            }
+
+            Section {
+                SliderRow(title: "Blur on Other Lines", value: $settings.config.lyricsBlur, range: 0...2, step: 0.25, format: "%.2fx")
+                Toggle("Word-by-Word Fill", isOn: $settings.config.lyricsKaraoke)
+                Toggle("Motion", isOn: $settings.config.lyricsMotion)
+            } header: {
+                Text("Effects")
+            } footer: {
+                Text("Word-by-word fill lights each word as it is sung. Turned off, the whole line lights at once. Motion adds the slowly drifting background and a slight swell on held words.")
+            }
+
+            Section {
+                SliderRow(title: "Offset", value: $settings.config.lyricsOffset, range: -2...2, step: 0.05, format: "%+.2f s")
+                Button("Reset Timing") { settings.config.lyricsOffset = 0 }
+                    .disabled(settings.config.lyricsOffset == 0)
+            } header: {
+                Text("Timing")
+            } footer: {
+                Text("Positive makes lyrics later, negative earlier.")
+            }
+        }
+    }
+}
+
+struct LyricsAppearanceSheet: View {
+    @ObservedObject var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ZStack {
-            Backdrop()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack {
-                        Text("Lyrics look").font(Face.display(34)).foregroundStyle(p.fg)
-                        Spacer()
+        NavigationStack {
+            LyricsAppearanceForm(settings: settings)
+                .navigationTitle("Lyrics Appearance")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { dismiss() }
-                            .font(Face.mono(14))
-                            .foregroundStyle(p.fg)
-                    }
-
-                    Panel(title: "type") {
-                        SliderRow(title: "Size", value: $settings.config.lyricsFontSize, range: 22...42, step: 1, format: "%.0f pt")
-                        PickerRow(title: "typeface", selection: $settings.config.lyricsFontDesign,
-                                  options: [("rounded", "Rounded"), ("default", "Standard"), ("serif", "Serif"), ("mono", "Mono")])
-                        PickerRow(title: "alignment", selection: $settings.config.lyricsAlignment,
-                                  options: [("left", "Left"), ("center", "Center")])
-                        SliderRow(title: "Line spacing", value: $settings.config.lyricsLineSpacing, range: 10...36, step: 2, format: "%.0f pt")
-                    }
-
-                    Panel(title: "effects") {
-                        SliderRow(title: "Blur on other lines", value: $settings.config.lyricsBlur, range: 0...2, step: 0.25, format: "%.2fx")
-                        ToggleRow(title: "Word-by-word fill",
-                                  detail: "Off lights the whole line at once",
-                                  isOn: $settings.config.lyricsKaraoke)
-                        ToggleRow(title: "Motion",
-                                  detail: "Drifting background and held-word swell",
-                                  isOn: $settings.config.lyricsMotion)
-                    }
-
-                    Panel(title: "timing", note: "Positive makes lyrics later, negative earlier.") {
-                        SliderRow(title: "Offset", value: $settings.config.lyricsOffset, range: -2...2, step: 0.05, format: "%+.2f s")
-                        ActionRow(title: "Reset timing", disabled: settings.config.lyricsOffset == 0) {
-                            settings.config.lyricsOffset = 0
-                        }
                     }
                 }
-                .padding(20)
-            }
         }
         .presentationDetents([.medium, .large])
     }
