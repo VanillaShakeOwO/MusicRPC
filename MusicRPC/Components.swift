@@ -1,68 +1,99 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Backgrounds and artwork
+extension View {
+    /// Pastel dotted background behind a Form or List.
+    func kawaiiForm() -> some View {
+        self
+            .scrollContentBackground(.hidden)
+            .background(DotBackground(base: Kawaii.blush))
+            .tint(Kawaii.pinkDeep)
+    }
+}
 
-/// The cover, enlarged and blurred behind the screen, the way Apple's own players do it.
-struct BlurredCover: View {
-    let url: URL?
-    var dim: Double = 0.45
-    var drift = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+// MARK: - Buttons and bubbles
+
+/// A chunky sticker button that presses down onto its own shadow.
+struct KawaiiButtonStyle: ButtonStyle {
+    var fill: Color
+    var textColor: Color = .white
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .foregroundStyle(textColor)
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().strokeBorder(Kawaii.cocoa, lineWidth: 3))
+            .offset(y: pressed ? 4 : 0)
+            .background(alignment: .bottom) {
+                Capsule().fill(Kawaii.cocoa).offset(y: 4)
+            }
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: pressed)
+    }
+}
+
+struct SpeechBubble: View {
+    let text: String
 
     var body: some View {
-        ZStack {
-            Color(.systemBackground)
-            if let url {
-                TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !drift || reduceMotion)) { ctx in
-                    let t = (drift && !reduceMotion) ? ctx.date.timeIntervalSinceReferenceDate : 0
+        Text(text)
+            .font(.system(size: 15, weight: .bold, design: .rounded))
+            .foregroundStyle(Kawaii.cocoa)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Kawaii.cocoa, lineWidth: 2.5))
+    }
+}
+
+// MARK: - Artwork
+
+/// The cover as a sticker: white border, bow in the corner, a pink shadow, tilted a little.
+struct StickerArtwork: View {
+    let url: URL?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
                     AsyncImage(url: url) { phase in
                         if case .success(let image) = phase {
                             image.resizable().scaledToFill()
                         } else {
-                            Color.clear
+                            ZStack {
+                                Kawaii.cream
+                                StickerShape(shape: HeartShape(), fill: Kawaii.pink)
+                                    .frame(width: 64, height: 58)
+                            }
                         }
                     }
-                    .scaleEffect(1.6)
-                    .rotationEffect(.degrees(sin(t * 0.06) * 10))
-                    .blur(radius: 60)
                 }
-                Color.black.opacity(dim)
-            }
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Color.white))
+                .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Kawaii.cocoa, lineWidth: 3))
+                .background {
+                    RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Kawaii.pink).offset(x: 6, y: 8)
+                }
+                .rotationEffect(.degrees(-2.5))
+
+            BowSticker()
+                .frame(width: 64, height: 44)
+                .rotationEffect(.degrees(-16))
+                .offset(x: -12, y: -16)
         }
-        .clipped()
-        .ignoresSafeArea()
-        .animation(.easeInOut(duration: 0.8), value: url)
+        .overlay(alignment: .topTrailing) {
+            StickerShape(shape: SparkleShape(), fill: Kawaii.butter)
+                .frame(width: 30, height: 30)
+                .offset(x: 8, y: -12)
+        }
     }
 }
 
-struct ArtworkView: View {
-    let url: URL?
-    var cornerRadius: CGFloat = 12
-
-    var body: some View {
-        Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                AsyncImage(url: url) { phase in
-                    if case .success(let image) = phase {
-                        image.resizable().scaledToFill()
-                    } else {
-                        ZStack {
-                            Color(.tertiarySystemFill)
-                            Image(systemName: "music.note")
-                                .font(.system(size: 44))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .shadow(color: .black.opacity(0.3), radius: 16, y: 8)
-    }
-}
-
-struct PlaybackBar: View {
+/// Progress as a pink bar with a heart that rides along it.
+struct HeartBar: View {
     let track: Track
     let stamp: Date
     let live: Bool
@@ -73,21 +104,27 @@ struct PlaybackBar: View {
             let duration = Double(track.durationMs)
             let pos = min(duration, Double(track.positionMs) + elapsed * 1000)
             let frac = duration > 0 ? pos / duration : 0
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 GeometryReader { g in
+                    let heartX = min(max(g.size.width * frac - 11, 0), g.size.width - 22)
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.2))
-                        Capsule().fill(Color.primary).frame(width: g.size.width * frac)
+                        Capsule().fill(Color.white)
+                            .overlay(Capsule().strokeBorder(Kawaii.cocoa, lineWidth: 2))
+                        Capsule().fill(Kawaii.pink)
+                            .frame(width: max(14, g.size.width * frac))
+                        StickerShape(shape: HeartShape(), fill: Kawaii.pinkDeep)
+                            .frame(width: 22, height: 20)
+                            .offset(x: heartX)
                     }
                 }
-                .frame(height: 5)
+                .frame(height: 14)
                 HStack {
                     Text(PresenceText.time(pos))
                     Spacer()
                     Text(PresenceText.time(duration))
                 }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(Kawaii.cocoa.opacity(0.7))
             }
         }
     }
@@ -95,7 +132,7 @@ struct PlaybackBar: View {
 
 // MARK: - Settings rows
 
-/// A row label with a colored icon tile, like the iOS Settings app.
+/// A row label with a pastel icon tile.
 struct SettingsLabel: View {
     let title: String
     let symbol: String
@@ -106,10 +143,11 @@ struct SettingsLabel: View {
             Text(title)
         } icon: {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 29, height: 29)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(color))
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Kawaii.cocoa)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(color))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Kawaii.cocoa, lineWidth: 1.5))
         }
     }
 }
@@ -154,7 +192,7 @@ struct SliderRow: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
-            Slider(value: $value, in: range, step: step)
+            Slider(value: $value, in: range, step: step).tint(Kawaii.pink)
         }
         .padding(.vertical, 2)
     }

@@ -94,7 +94,7 @@ private struct StaticWords: View {
     var body: some View {
         FlowLayout(spacing: style.size * 0.28, lineSpacing: 4, centered: style.centered) {
             ForEach(words) { w in
-                Text(w.text).font(style.font).foregroundStyle(Color.white)
+                Text(w.text).font(style.font).foregroundStyle(Kawaii.cocoa)
             }
         }
     }
@@ -116,11 +116,11 @@ private struct CurrentWords: View {
                     let held = swell && style.motion && (w.end - w.start) > 0.9 && progress > 0 && progress < 1
                     Text(w.text)
                         .font(style.font)
-                        .foregroundStyle(Color.white.opacity(0.32))
+                        .foregroundStyle(Kawaii.cocoa.opacity(0.3))
                         .overlay(alignment: .leading) {
                             Text(w.text)
                                 .font(style.font)
-                                .foregroundStyle(Color.white)
+                                .foregroundStyle(Kawaii.pinkDeep)
                                 .mask(alignment: .leading) {
                                     Rectangle().scaleEffect(x: progress, y: 1, anchor: .leading)
                                 }
@@ -152,7 +152,7 @@ private struct LyricRow: View {
             if line.words.isEmpty {
                 Text("· · ·")
                     .font(style.font)
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(Kawaii.cocoa)
                     .opacity(isCurrent ? 1 : 0.35)
             } else if isCurrent && style.karaoke {
                 CurrentWords(words: line.words, swell: line.hasWordTiming, style: style, position: position)
@@ -230,6 +230,7 @@ struct LyricsScreen: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
     @ObservedObject var session: LyricsSession
+    @ObservedObject var tinter: ArtworkTinter
     @State private var showLook = false
 
     private var offset: Double { settings.config.lyricsOffset }
@@ -238,14 +239,13 @@ struct LyricsScreen: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            BlurredCover(url: cover, dim: 0.6, drift: settings.config.lyricsMotion)
+            DotBackground(base: tinter.pastel)
+            FloatingConfetti(active: settings.config.lyricsMotion && session.track?.isPlaying == true)
             VStack(spacing: 0) {
                 header
                 content
             }
         }
-        // Light text over the dimmed cover.
-        .environment(\.colorScheme, .dark)
         .task {
             await session.run(config: { settings.config }, spotify: engine.spotify)
         }
@@ -264,35 +264,44 @@ struct LyricsScreen: View {
                         image.resizable().scaledToFill()
                     } else {
                         ZStack {
-                            Color.white.opacity(0.12)
-                            Image(systemName: "music.note").foregroundStyle(.secondary)
+                            Kawaii.cream
+                            StickerShape(shape: HeartShape(), fill: Kawaii.pink).frame(width: 24, height: 22)
                         }
                     }
                 }
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .frame(width: 50, height: 50)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Kawaii.cocoa, lineWidth: 2.5))
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(t.title).font(.headline).foregroundStyle(Color.white).lineLimit(1)
+                    Text(t.title)
+                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Kawaii.cocoa).lineLimit(1)
                     Text(t.artist + (t.isPlaying ? "" : " · Paused"))
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Kawaii.pinkDeep).lineLimit(1)
                     if !session.timingNote.isEmpty {
-                        Text(session.timingNote).font(.caption2).foregroundStyle(.secondary)
+                        Text(session.timingNote)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Kawaii.cocoa.opacity(0.6))
                     }
                 }
             } else {
-                Text("Lyrics").font(.largeTitle.bold()).foregroundStyle(Color.white)
+                Text("Lyrics")
+                    .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Kawaii.cocoa)
             }
             Spacer(minLength: 8)
 
             Button { showLook = true } label: {
                 Image(systemName: "textformat.size")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Kawaii.cocoa)
                     .frame(width: 40, height: 40)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background(Circle().fill(Color.white))
+                    .overlay(Circle().strokeBorder(Kawaii.cocoa, lineWidth: 2))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Color.white)
 
             Menu {
                 Button("Lyrics Earlier (-0.25 s)") { settings.config.lyricsOffset -= 0.25 }
@@ -301,10 +310,11 @@ struct LyricsScreen: View {
                 Text(String(format: "Timing offset: %+.2f s", offset))
             } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Kawaii.cocoa)
                     .frame(width: 40, height: 40)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .foregroundStyle(Color.white)
+                    .background(Circle().fill(Color.white))
+                    .overlay(Circle().strokeBorder(Kawaii.cocoa, lineWidth: 2))
             }
         }
         .padding(.horizontal, 20)
@@ -321,7 +331,7 @@ struct LyricsScreen: View {
             message(title: "Nothing Playing",
                     detail: "Play a song in Apple Music or Spotify and its lyrics appear here.")
         case .loading:
-            VStack { Spacer(); ProgressView().tint(.white); Spacer() }
+            VStack { Spacer(); ProgressView().tint(Kawaii.pinkDeep); Spacer() }
         case .synced(let lines):
             SyncedLyricsView(
                 lines: lines,
@@ -335,10 +345,12 @@ struct LyricsScreen: View {
         case .plain(let text):
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("These lyrics are not time-synced.").font(.footnote).foregroundStyle(.secondary)
+                    Text("These lyrics are not time-synced.")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Kawaii.cocoa.opacity(0.65))
                     Text(text)
                         .font(.system(size: max(style.size * 0.72, 18), weight: .semibold, design: style.design))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(Kawaii.cocoa)
                         .multilineTextAlignment(style.centered ? .center : .leading)
                 }
                 .padding(24)
@@ -356,10 +368,13 @@ struct LyricsScreen: View {
     private func message(title: String, detail: String) -> some View {
         VStack(spacing: 8) {
             Spacer()
-            Text(title).font(.title2.bold()).foregroundStyle(Color.white)
+            CloudBuddy(mood: .sleepy, size: 96)
+            Text(title)
+                .font(.system(size: 24, weight: .heavy, design: .rounded))
+                .foregroundStyle(Kawaii.cocoa)
             Text(detail)
-                .font(.body)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundStyle(Kawaii.cocoa.opacity(0.65))
                 .multilineTextAlignment(.center)
             Spacer()
         }
@@ -411,6 +426,7 @@ struct LyricsAppearanceForm: View {
                 Text("Positive makes lyrics later, negative earlier.")
             }
         }
+        .kawaiiForm()
     }
 }
 

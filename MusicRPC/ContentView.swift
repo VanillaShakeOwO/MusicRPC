@@ -6,6 +6,7 @@ struct ContentView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
     @StateObject private var lyrics = LyricsSession()
+    @StateObject private var tinter = ArtworkTinter()
     @State private var tab = 0
     @State private var stamp = Date()
     @State private var discordToken: String = Keychain.get("discord.token") ?? ""
@@ -14,22 +15,27 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NowPlayingScreen(settings: settings, engine: engine, stamp: stamp,
+            NowPlayingScreen(settings: settings, engine: engine, tinter: tinter, stamp: stamp,
                              hasToken: !discordToken.trimmingCharacters(in: .whitespaces).isEmpty,
                              openSettings: { tab = 2 })
-                .tabItem { Label("Now Playing", systemImage: "music.note") }
+                .tabItem { Label("Now Playing", systemImage: "heart.fill") }
                 .tag(0)
 
-            LyricsScreen(settings: settings, engine: engine, session: lyrics)
-                .tabItem { Label("Lyrics", systemImage: "quote.bubble") }
+            LyricsScreen(settings: settings, engine: engine, session: lyrics, tinter: tinter)
+                .tabItem { Label("Lyrics", systemImage: "text.bubble.fill") }
                 .tag(1)
 
             SettingsScreen(settings: settings, engine: engine, stamp: stamp,
                            discordToken: $discordToken, githubToken: $githubToken, spicyKey: $spicyKey)
-                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tabItem { Label("Settings", systemImage: "gearshape.fill") }
                 .tag(2)
         }
-        .tint(Brand.blurple)
+        .tint(Kawaii.pinkDeep)
+        .fontDesign(.rounded)
+        .preferredColorScheme(.light)
+        .task(id: engine.coverURL ?? engine.currentTrack?.artworkURL) {
+            await tinter.update(for: engine.coverURL ?? engine.currentTrack?.artworkURL)
+        }
         .onChange(of: engine.currentTrack) { _ in stamp = Date() }
     }
 }
@@ -39,28 +45,31 @@ struct ContentView: View {
 private struct NowPlayingScreen: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
+    @ObservedObject var tinter: ArtworkTinter
     let stamp: Date
     let hasToken: Bool
     let openSettings: () -> Void
-    @Environment(\.colorScheme) private var scheme
 
     private var track: Track? { engine.currentTrack }
     private var cover: URL? { engine.coverURL ?? track?.artworkURL }
     private var live: Bool { engine.running && engine.discordStatus == "Connected" }
+    private var playing: Bool { track?.isPlaying == true }
 
-    private var statusText: String {
-        if live { return "Sharing to Discord" }
-        return engine.running ? engine.discordStatus : "Not sharing"
+    private var mood: CloudBuddy.Mood {
+        if live && playing { return .happy }
+        return engine.running ? .waiting : .sleepy
     }
 
-    private var statusColor: Color {
-        if live { return .green }
-        return engine.running ? .orange : .gray
+    private var bubble: String {
+        if !engine.running { return "Zzz... tap start when you're ready" }
+        if !live { return engine.discordStatus }
+        if track == nil { return "Waiting for a song..." }
+        return playing ? "Sharing your music!" : "Paused. I'll wait for you!"
     }
 
     private var title: String {
         if let t = track { return t.title }
-        return engine.running ? "Nothing Playing" : "Not Sharing"
+        return engine.running ? "Nothing Playing" : "Nap Time"
     }
 
     private var subtitle: String {
@@ -73,32 +82,38 @@ private struct NowPlayingScreen: View {
 
     var body: some View {
         ZStack {
-            BlurredCover(url: cover, dim: 0.5)
+            DotBackground(base: tinter.pastel)
+            FloatingConfetti(active: playing)
             ScrollView {
-                VStack(spacing: 20) {
-                    ArtworkView(url: cover)
-                        .frame(maxWidth: 300)
-                        .padding(.top, 20)
+                VStack(spacing: 22) {
+                    HStack(spacing: 10) {
+                        CloudBuddy(mood: mood)
+                        SpeechBubble(text: bubble)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 8)
+
+                    StickerArtwork(url: cover)
+                        .frame(maxWidth: 290)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
 
                     VStack(spacing: 4) {
                         Text(title)
-                            .font(.title2.weight(.bold))
+                            .font(.system(size: 28, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Kawaii.cocoa)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
+                            .minimumScaleFactor(0.7)
                         Text(subtitle)
-                            .font(.body)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Kawaii.pinkDeep)
                             .multilineTextAlignment(.center)
                             .lineLimit(3)
                     }
 
                     if let t = track, t.durationMs > 0 {
-                        PlaybackBar(track: t, stamp: stamp, live: t.isPlaying)
-                    }
-
-                    HStack(spacing: 8) {
-                        Circle().fill(statusColor).frame(width: 8, height: 8)
-                        Text(statusText).font(.subheadline).foregroundStyle(.secondary)
+                        HeartBar(track: t, stamp: stamp, live: t.isPlaying)
                     }
 
                     Button {
@@ -106,33 +121,40 @@ private struct NowPlayingScreen: View {
                         if engine.running { engine.stop() } else { engine.start() }
                     } label: {
                         Text(engine.running ? "Stop Sharing" : "Start Sharing")
-                            .font(.headline)
+                            .font(.system(size: 22, weight: .heavy, design: .rounded))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 14)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(engine.running ? Color(.systemRed) : Brand.blurple)
+                    .buttonStyle(KawaiiButtonStyle(fill: engine.running ? Kawaii.lilac : Kawaii.pinkDeep,
+                                                   textColor: engine.running ? Kawaii.cocoa : .white))
+                    .padding(.bottom, 4)
 
                     if !hasToken && !engine.running {
                         Button("Add your Discord token in Settings", action: openSettings)
-                            .font(.subheadline)
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundStyle(Kawaii.pinkDeep)
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Discord Preview")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        Text("Discord preview")
+                            .font(.system(size: 13, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Kawaii.cocoa.opacity(0.7))
                         PresencePreviewCard(config: settings.config, track: track, stamp: stamp, coverURL: engine.coverURL)
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Kawaii.cocoa, lineWidth: 2.5))
                     }
                     .padding(.top, 4)
 
                     VStack(alignment: .leading, spacing: 6) {
                         if !engine.artworkStatus.isEmpty {
-                            Text(engine.artworkStatus).font(.footnote).foregroundStyle(.secondary)
+                            Text(engine.artworkStatus)
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Kawaii.cocoa.opacity(0.65))
                         }
                         if settings.config.showSpotify, engine.running, !engine.spotifyStatus.isEmpty {
-                            Text(engine.spotifyStatus).font(.footnote).foregroundStyle(.secondary)
+                            Text(engine.spotifyStatus)
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Kawaii.cocoa.opacity(0.65))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -141,8 +163,6 @@ private struct NowPlayingScreen: View {
                 .padding(.bottom, 24)
             }
         }
-        // Light text over the blurred cover; with no cover the screen follows the system appearance.
-        .environment(\.colorScheme, cover != nil ? .dark : scheme)
     }
 }
 
@@ -163,12 +183,12 @@ private struct SettingsScreen: View {
                     NavigationLink {
                         AccountPage(settings: settings, discordToken: $discordToken)
                     } label: {
-                        SettingsLabel(title: "Discord Account", symbol: "person.crop.circle.fill", color: Brand.blurple)
+                        SettingsLabel(title: "Discord Account", symbol: "person.crop.circle.fill", color: Kawaii.lilac)
                     }
                     NavigationLink {
                         SourcesPage(settings: settings, engine: engine)
                     } label: {
-                        SettingsLabel(title: "Music Sources", symbol: "music.note.list", color: .green)
+                        SettingsLabel(title: "Music Sources", symbol: "music.note.list", color: Kawaii.mint)
                     }
                 }
 
@@ -176,12 +196,12 @@ private struct SettingsScreen: View {
                     NavigationLink {
                         PresenceTextPage(settings: settings, engine: engine, stamp: stamp)
                     } label: {
-                        SettingsLabel(title: "Text", symbol: "text.alignleft", color: .orange)
+                        SettingsLabel(title: "Text", symbol: "text.alignleft", color: Kawaii.butter)
                     }
                     NavigationLink {
                         DisplayPage(settings: settings, engine: engine, stamp: stamp)
                     } label: {
-                        SettingsLabel(title: "Display", symbol: "rectangle.on.rectangle", color: .indigo)
+                        SettingsLabel(title: "Display", symbol: "rectangle.on.rectangle", color: Kawaii.sky)
                     }
                 }
 
@@ -189,12 +209,12 @@ private struct SettingsScreen: View {
                     NavigationLink {
                         AnimatedArtworkPage(settings: settings, engine: engine)
                     } label: {
-                        SettingsLabel(title: "Animated Artwork", symbol: "sparkles", color: .pink)
+                        SettingsLabel(title: "Animated Artwork", symbol: "sparkles", color: Kawaii.pink)
                     }
                     NavigationLink {
                         CoverHostingPage(settings: settings, githubToken: $githubToken)
                     } label: {
-                        SettingsLabel(title: "Cover Hosting", symbol: "icloud.and.arrow.up.fill", color: .teal)
+                        SettingsLabel(title: "Cover Hosting", symbol: "icloud.and.arrow.up.fill", color: Kawaii.sky)
                     }
                 }
 
@@ -204,15 +224,16 @@ private struct SettingsScreen: View {
                             .navigationTitle("Appearance")
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
-                        SettingsLabel(title: "Appearance", symbol: "textformat.size", color: .purple)
+                        SettingsLabel(title: "Appearance", symbol: "textformat.size", color: Kawaii.lilac)
                     }
                     NavigationLink {
                         LyricsSourcesPage(spicyKey: $spicyKey)
                     } label: {
-                        SettingsLabel(title: "Sources", symbol: "text.quote", color: .gray)
+                        SettingsLabel(title: "Sources", symbol: "text.quote", color: Kawaii.butter)
                     }
                 }
             }
+            .kawaiiForm()
             .navigationTitle("Settings")
         }
     }
@@ -242,6 +263,7 @@ private struct AccountPage: View {
                 Text("The token is stored in this phone's Keychain. Using a user token can get an account flagged, so consider an alternate account. Album artwork needs the Application ID of a free app from the Discord developer portal. Stop and start sharing after changing the token.")
             }
         }
+        .kawaiiForm()
         .navigationTitle("Discord Account")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -283,6 +305,7 @@ private struct SourcesPage: View {
                 }
             }
         }
+        .kawaiiForm()
         .navigationTitle("Music Sources")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -317,6 +340,7 @@ private struct PresenceTextPage: View {
                 Text("The paused label is added to line 2 while a song is paused.")
             }
         }
+        .kawaiiForm()
         .navigationTitle("Text")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -346,6 +370,7 @@ private struct DisplayPage: View {
                 Text("The app badge is the small Apple Music or Spotify icon on the cover.")
             }
         }
+        .kawaiiForm()
         .navigationTitle("Display")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -377,6 +402,7 @@ private struct AnimatedArtworkPage: View {
                 Text("Finds Apple's motion artwork for the album, converts it to a GIF on this phone and hosts it in your GitHub repository. Works with Apple Music or Spotify playback. Not every album has motion artwork, and a conversion takes about 30 seconds, so keep the app open.")
             }
         }
+        .kawaiiForm()
         .navigationTitle("Animated Artwork")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -411,6 +437,7 @@ private struct CoverHostingPage: View {
                 Text("Images are uploaded to this public repository so Discord can fetch them. File names are hashes, not song names. Use a fine-grained token limited to the repository, with Contents set to read and write.")
             }
         }
+        .kawaiiForm()
         .navigationTitle("Cover Hosting")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -435,6 +462,7 @@ private struct LyricsSourcesPage: View {
                 Text("Free LRCLIB lyrics are always the fallback. Spicy Lyrics is not active yet: it needs the API details from its documentation. The key is stored in the Keychain for when it is.")
             }
         }
+        .kawaiiForm()
         .navigationTitle("Lyrics Sources")
         .navigationBarTitleDisplayMode(.inline)
     }
