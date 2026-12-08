@@ -27,6 +27,17 @@ extension Color {
     }
 }
 
+/// Rounded type everywhere. `fontDesign` needs iOS 16.1, so this keeps the app building for iOS 16.0 too.
+struct RoundedDesign: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.1, *) {
+            content.fontDesign(.rounded)
+        } else {
+            content
+        }
+    }
+}
+
 enum PresenceText {
     static func fill(_ template: String, _ t: Track) -> String {
         template
@@ -168,8 +179,10 @@ struct StarShape: Shape {
         var p = Path()
         for i in 0..<10 {
             let r = i % 2 == 0 ? outer : inner
-            let a = Double(i) * .pi / 5 - .pi / 2
-            let pt = CGPoint(x: c.x + CGFloat(cos(a)) * r, y: c.y + CGFloat(sin(a)) * r)
+            let a: Double = Double(i) * Double.pi / 5.0 - Double.pi / 2.0
+            let dx: CGFloat = CGFloat(cos(a)) * r
+            let dy: CGFloat = CGFloat(sin(a)) * r
+            let pt = CGPoint(x: c.x + dx, y: c.y + dy)
             if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
         }
         p.closeSubpath()
@@ -257,10 +270,17 @@ struct FloatingConfetti: View {
         let x: Double, speed: Double, phase: Double, size: CGFloat, kind: Int
     }
 
-    private static let items: [Item] = (0..<10).map { i in
-        Item(x: Double((i * 37) % 100) / 100, speed: 0.02 + Double(i % 4) * 0.008,
-             phase: Double(i) * 0.17, size: CGFloat(14 + (i * 7) % 14), kind: i % 3)
-    }
+    private static let items: [Item] = {
+        var result: [Item] = []
+        for i in 0..<10 {
+            let x: Double = Double((i * 37) % 100) / 100.0
+            let speed: Double = 0.02 + Double(i % 4) * 0.008
+            let phase: Double = Double(i) * 0.17
+            let size: CGFloat = CGFloat(14 + (i * 7) % 14)
+            result.append(Item(x: x, speed: speed, phase: phase, size: size, kind: i % 3))
+        }
+        return result
+    }()
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !active || reduceMotion)) { ctx in
@@ -268,13 +288,15 @@ struct FloatingConfetti: View {
             GeometryReader { g in
                 ForEach(0..<Self.items.count, id: \.self) { i in
                     let it = Self.items[i]
-                    let progress = (t * it.speed + it.phase).truncatingRemainder(dividingBy: 1)
-                    let x = g.size.width * it.x + sin(t * 0.8 + it.phase * 6) * 14
-                    let y = g.size.height * (1.05 - progress * 1.2)
+                    let progress: Double = (t * it.speed + it.phase).truncatingRemainder(dividingBy: 1.0)
+                    let sway: Double = sin(t * 0.8 + it.phase * 6.0) * 14.0
+                    let px: CGFloat = g.size.width * CGFloat(it.x) + CGFloat(sway)
+                    let py: CGFloat = g.size.height * CGFloat(1.05 - progress * 1.2)
+                    let alpha: Double = 0.35 + 0.45 * sin(progress * Double.pi)
                     piece(it.kind)
                         .frame(width: it.size, height: it.size)
-                        .position(x: x, y: y)
-                        .opacity(0.35 + 0.45 * sin(progress * .pi))
+                        .position(x: px, y: py)
+                        .opacity(alpha)
                 }
             }
         }
@@ -302,7 +324,7 @@ struct CloudBuddy: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion || mood == .sleepy)) { ctx in
             let t = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
-            let bob = mood == .happy ? sin(t * 3) * 3 : 0
+            let bob: CGFloat = mood == .happy ? CGFloat(sin(t * 3.0) * 3.0) : 0
             let blink = t.truncatingRemainder(dividingBy: 4) < 0.15
             ZStack {
                 blob(grow: 2.5, color: Kawaii.cocoa)
