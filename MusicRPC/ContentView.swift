@@ -31,7 +31,7 @@ struct ContentView: View {
                 .tag(2)
         }
         .tint(Kawaii.pinkDeep)
-        .fontDesign(.rounded)
+        .modifier(RoundedDesign())
         .preferredColorScheme(.light)
         .task(id: engine.coverURL ?? engine.currentTrack?.artworkURL) {
             await tinter.update(for: engine.coverURL ?? engine.currentTrack?.artworkURL)
