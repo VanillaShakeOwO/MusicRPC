@@ -138,7 +138,10 @@ final class RPCEngine: ObservableObject {
         // Only talk to Discord when the song, the settings, or the playback position (a seek) changed.
         // The static artwork URL is part of the signature so presence is refreshed as soon as a
         // lookup that failed earlier succeeds. A failed Discord asset upload is retried after 30 s.
-        let sig = "\(track.source.rawValue)|\(track.title)|\(track.artist)|\(track.album)|\(track.artworkURL?.absoluteString ?? "-")|\(track.isPlaying)|\(c)"
+        let albumArtistForMatch = track.albumArtist ?? track.artist
+        let manualArtwork = MusicRPCFeatureStore.shared.manualMatch(artist: albumArtistForMatch, album: track.album)
+        let manualSignature = manualArtwork.map { "\($0.artworkArtist ?? "")|\($0.artworkAlbum)|\($0.artworkURL)" } ?? "-"
+        let sig = "\(track.source.rawValue)|\(track.title)|\(track.artist)|\(track.album)|\(track.artworkURL?.absoluteString ?? "-")|\(manualSignature)|\(track.isPlaying)|\(c)"
         let retryDue = artworkRetryAt.map { Date() >= $0 } ?? false
         // A paused song has no moving position, so only a playing one can have been "seeked".
         let moved = track.isPlaying && abs(startMs - lastStartMs) >= 4000
@@ -205,6 +208,13 @@ final class RPCEngine: ObservableObject {
     /// GIF for this album (works with either Apple Music or Spotify playback), then the manual URL template. If none works, the static album art is used
     /// (unless the user turned the fallback off). Nothing is carried over from the previous song.
     private func resolveLargeImage(_ track: Track, _ c: RPCConfig) async -> (key: String?, retry: Bool) {
+        let albumArtistForMatch = track.albumArtist ?? track.artist
+        let manualArtwork = MusicRPCFeatureStore.shared.manualMatch(artist: albumArtistForMatch, album: track.album)
+        let matchedAlbum = manualArtwork?.artworkAlbum ?? track.album
+        let matchedArtist = manualArtwork?.artworkArtist?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preferredStaticCover = MusicRPCFeatureStore.shared.savedArtwork(
+            artist: (matchedArtist?.isEmpty == false ? matchedArtist! : albumArtistForMatch), album: matchedAlbum
+        ) ?? track.artworkURL
         guard c.showArtwork, !c.applicationID.isEmpty else {
             artworkStatus = c.showArtwork ? "Artwork needs a Discord Application ID" : ""
             return (nil, false)
@@ -215,11 +225,22 @@ final class RPCEngine: ObservableObject {
         var retry = false
 
         if c.animatedArtworkEnabled {
+            let albumArtist = track.albumArtist ?? track.artist
+            let manual = MusicRPCFeatureStore.shared.manualMatch(artist: albumArtist, album: track.album)
+            let manualArtist = manual?.artworkArtist?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lookupArtist = manualArtist?.isEmpty == false ? manualArtist! : albumArtist
+            if let rawManualURL = manual?.artworkURL.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawManualURL.isEmpty, let manualURL = URL(string: rawManualURL),
+               AnimatedArtworkURL.isAllowedPublicHTTPS(manualURL) {
+                // A user-specified animated URL is always tested before automatic sources.
+                candidates.append((manualURL, false, nil))
+            }
             if c.motionAutoEnabled {
-                let albumArtist = track.albumArtist ?? ""
-                let artist = albumArtist.isEmpty ? track.artist : albumArtist
-                if isReal(artist), isReal(track.album) {
-                    let key = MotionNaming.key(artist: artist, album: track.album)
+                let artist = lookupArtist
+                let lookupAlbum = manual?.artworkAlbum.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? manual!.artworkAlbum : track.album
+                if isReal(artist), isReal(lookupAlbum) {
+                    let key = MotionNaming.key(artist: artist, album: lookupAlbum)
                     switch await motion.lookup(key) {
                     case .ready(let u):
                         candidates.append((u, true, key))
@@ -231,7 +252,7 @@ final class RPCEngine: ObservableObject {
                         if githubToken.isEmpty {
                             notes.append("Automatic animated artwork needs a GitHub token")
                         } else if await motion.enqueue(key) {
-                            launchMotionJob(key: key, artist: artist, album: track.album, artworkURL: track.artworkURL, c: c)
+                            launchMotionJob(key: key, artist: artist, album: track.album, lookupAlbum: lookupAlbum, artworkURL: track.artworkURL, c: c)
                             notes.append("Creating animated artwork for this album")
                         } else {
                             notes.append("Animated artwork queue is full, will retry")
@@ -257,7 +278,7 @@ final class RPCEngine: ObservableObject {
             if let format = verdict.format {
                 if let key = await externalAsset(cand.url, appID: c.applicationID) {
                     artworkStatus = "Animated \(format.rawValue) artwork sent to Discord" + (cand.auto ? " (auto-created)" : "")
-                    coverURL = track.artworkURL
+                    coverURL = preferredStaticCover
                     return (key, false)
                 }
                 notes.append("Discord did not accept the animated URL")
@@ -282,7 +303,7 @@ final class RPCEngine: ObservableObject {
 
         // Static cover: Apple's catalog first. For songs it doesn't know (local files, uploads, obscure
         // releases), the cover stored in the phone's own library is hosted on GitHub instead.
-        var chosenCover = track.artworkURL
+        var chosenCover = preferredStaticCover
         if chosenCover == nil, track.source == .appleMusic, c.hostLocalCovers {
             let albumArtist = track.albumArtist ?? ""
             let artist = albumArtist.isEmpty ? track.artist : albumArtist
@@ -342,12 +363,13 @@ final class RPCEngine: ObservableObject {
         (Keychain.get("github.token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func launchMotionJob(key: String, artist: String, album: String, artworkURL: URL?, c: RPCConfig) {
+    private func launchMotionJob(key: String, artist: String, album: String, lookupAlbum: String, artworkURL: URL?, c: RPCConfig) {
         let cfg = MotionConfig(apiBase: c.motionAPIBase, repo: AppDefaults.githubRepo,
                                branch: c.githubBranch, folder: c.githubFolder, token: githubToken)
         Task { [weak self] in
             guard let self else { return }
-            await self.motion.process(key: key, artist: artist, album: album, currentArtworkURL: artworkURL, cfg: cfg) { message in
+            await self.motion.process(key: key, artist: artist, album: album, lookupAlbum: lookupAlbum,
+                                      currentArtworkURL: artworkURL, cfg: cfg) { message in
                 await self.setArtworkStatus(message)
             }
             self.motionFinished()

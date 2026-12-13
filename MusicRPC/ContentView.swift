@@ -93,7 +93,8 @@ private struct NowPlayingScreen: View {
                     }
                     .padding(.top, 8)
 
-                    StickerArtwork(url: cover)
+                    StickerArtwork(url: cover, sourceLabel: track?.source.rawValue,
+                                   animated: engine.artworkStatus.localizedCaseInsensitiveContains("animated"))
                         .frame(maxWidth: 290)
                         .padding(.horizontal, 10)
                         .padding(.top, 8)

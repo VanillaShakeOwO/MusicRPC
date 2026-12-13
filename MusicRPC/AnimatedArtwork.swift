@@ -47,6 +47,11 @@ enum AnimatedArtworkURL {
         return url
     }
 
+    static func isAllowedPublicHTTPS(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host else { return false }
+        return isPublicHost(host)
+    }
+
     /// Discord's servers fetch the image, so local / private addresses can never work.
     private static func isPublicHost(_ host: String) -> Bool {
         let h = host.lowercased()

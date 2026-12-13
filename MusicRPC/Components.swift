@@ -52,6 +52,9 @@ struct SpeechBubble: View {
 /// The cover as a sticker: white border, bow in the corner, a pink shadow, tilted a little.
 struct StickerArtwork: View {
     let url: URL?
+    var sourceLabel: String? = nil
+    var animated: Bool = false
+    @ObservedObject private var featureStore = MusicRPCFeatureStore.shared
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -88,6 +91,60 @@ struct StickerArtwork: View {
             StickerShape(shape: SparkleShape(), fill: Kawaii.butter)
                 .frame(width: 30, height: 30)
                 .offset(x: 8, y: -12)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 5) {
+                if featureStore.preferences.showSourceBadge, let sourceLabel {
+                    Text(sourceLabel == "Spotify" ? "SPOTIFY" : "APPLE MUSIC")
+                        .font(.system(size: 8, weight: .heavy, design: .rounded))
+                        .padding(.horizontal, 7).padding(.vertical, 5)
+                        .background(Color.white, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Kawaii.cocoa, lineWidth: 1.5))
+                }
+                if featureStore.preferences.showAnimatedBadge && animated {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10, weight: .heavy))
+                        .padding(6)
+                        .background(Kawaii.butter, in: Circle())
+                        .overlay(Circle().strokeBorder(Kawaii.cocoa, lineWidth: 1.5))
+                }
+            }
+            .padding(.trailing, 4).padding(.bottom, 3)
+        }
+        .modifier(ArtworkVisualEffects(preferences: featureStore.preferences))
+    }
+}
+
+private struct ArtworkVisualEffects: ViewModifier {
+    let preferences: FeaturePreferences
+
+    func body(content: Content) -> some View {
+        let active = preferences.parallax || preferences.pulse || preferences.colorShift || preferences.particles
+        return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate
+            content
+                .scaleEffect(preferences.pulse ? 1 + sin(phase * 2.0) * 0.018 : 1)
+                .hueRotation(.degrees(preferences.colorShift ? sin(phase * 0.65) * 9 : 0))
+                .rotation3DEffect(.degrees(preferences.parallax ? sin(phase * 0.55) * 1.4 : 0), axis: (x: 0, y: 1, z: 0))
+                .overlay {
+                    if preferences.particles {
+                        GeometryReader { geometry in
+                            ZStack {
+                                ForEach(0..<4, id: \.self) { index in
+                                    Image(systemName: index.isMultiple(of: 2) ? "sparkle" : "heart.fill")
+                                        .font(.system(size: index.isMultiple(of: 2) ? 12 : 8, weight: .bold))
+                                        .foregroundStyle(index.isMultiple(of: 2) ? Kawaii.butter : Kawaii.pink)
+                                        .opacity(0.35 + abs(sin(phase + Double(index))) * 0.55)
+                                        .position(
+                                            x: geometry.size.width * (0.18 + CGFloat(index) * 0.21),
+                                            y: geometry.size.height * (0.18 + CGFloat((index * 3) % 4) * 0.19) + CGFloat(sin(phase + Double(index)) * 5)
+                                        )
+                                }
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
         }
     }
 }
