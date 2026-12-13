@@ -117,6 +117,9 @@ final class RPCEngine: ObservableObject {
         if found != nil, found?.source != .spotify { spotifyStatus = "" }
 
         currentTrack = found
+        if let track = found, track.isPlaying {
+            MusicRPCFeatureStore.shared.record(track)
+        }
         if found == nil { coverURL = nil }
         guard let track = found else {
             if c.showAppleMusic && AppleMusicSource.isDenied {
@@ -228,7 +231,7 @@ final class RPCEngine: ObservableObject {
                         if githubToken.isEmpty {
                             notes.append("Automatic animated artwork needs a GitHub token")
                         } else if await motion.enqueue(key) {
-                            launchMotionJob(key: key, artist: artist, album: track.album, c: c)
+                            launchMotionJob(key: key, artist: artist, album: track.album, artworkURL: track.artworkURL, c: c)
                             notes.append("Creating animated artwork for this album")
                         } else {
                             notes.append("Animated artwork queue is full, will retry")
@@ -339,12 +342,12 @@ final class RPCEngine: ObservableObject {
         (Keychain.get("github.token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func launchMotionJob(key: String, artist: String, album: String, c: RPCConfig) {
+    private func launchMotionJob(key: String, artist: String, album: String, artworkURL: URL?, c: RPCConfig) {
         let cfg = MotionConfig(apiBase: c.motionAPIBase, repo: AppDefaults.githubRepo,
                                branch: c.githubBranch, folder: c.githubFolder, token: githubToken)
         Task { [weak self] in
             guard let self else { return }
-            await self.motion.process(key: key, artist: artist, album: album, cfg: cfg) { message in
+            await self.motion.process(key: key, artist: artist, album: album, currentArtworkURL: artworkURL, cfg: cfg) { message in
                 await self.setArtworkStatus(message)
             }
             self.motionFinished()

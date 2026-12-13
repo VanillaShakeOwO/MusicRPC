@@ -60,6 +60,125 @@ enum MotionNaming {
     }
 }
 
+
+// MARK: - Alternate-edition matching
+
+/// Recognizes common re-release labels without stripping meaningful versions such as "Live" or "Acoustic".
+enum MotionAlbumEdition {
+    private static let editionPattern = #"(?i)\s*(?:[\(\[\{]\s*)?(?:the\s+)?(?:(?:super\s+)?deluxe|expanded|(?:\d+(?:st|nd|rd|th)\s+)?anniversary|special|bonus(?:\s+(?:tracks?|disc))?|platinum|complete|collector(?:'s)?|legacy|gold|tour|limited|international|remastered|reissue|extended|til\s+dawn|target(?:\s+exclusive)?|amazon(?:\s+exclusive)?|itunes(?:\s+exclusive)?|digital\s+deluxe)\b[^)\]\}]*[\)\]\}]?\s*$"#
+
+    static func originalTitle(from album: String) -> String? {
+        let searchableAlbum = album.replacingOccurrences(
+            of: #"(?i)\s*[\(\[]\s*(?:explicit|clean)\s*[\)\]]\s*$"#,
+            with: "",
+            options: .regularExpression
+        )
+        guard let range = searchableAlbum.range(of: editionPattern, options: .regularExpression) else { return nil }
+        let candidate = String(searchableAlbum[..<range.lowerBound])
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -–—:|[](){}"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty,
+              MotionNaming.norm(candidate) != MotionNaming.norm(album) else { return nil }
+        return candidate
+    }
+}
+
+/// Only borrows the original release's animation when its static cover is visually close to
+/// the currently playing edition. A difference hash is resilient to resizing and mild compression.
+enum MotionEditionMatcher {
+    private struct SearchResponse: Decodable {
+        let results: [AlbumResult]
+    }
+    private struct AlbumResult: Decodable {
+        let artistName: String?
+        let collectionName: String?
+        let artworkUrl100: String?
+    }
+    private struct Fingerprint {
+        let difference: UInt64
+        let average: UInt64
+    }
+
+    static func originalAlbum(artist: String, album: String, currentArtworkURL: URL?) async -> String? {
+        guard let baseTitle = MotionAlbumEdition.originalTitle(from: album),
+              let currentArtworkURL,
+              let currentHash = await fingerprint(for: currentArtworkURL) else { return nil }
+
+        var components = URLComponents(string: "https://itunes.apple.com/search")!
+        components.queryItems = [
+            URLQueryItem(name: "term", value: "\(baseTitle) \(artist)"),
+            URLQueryItem(name: "entity", value: "album"),
+            URLQueryItem(name: "limit", value: "50")
+        ]
+        guard let searchURL = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: searchURL),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(SearchResponse.self, from: data) else { return nil }
+
+        let wantedArtist = MotionNaming.norm(artist)
+        let wantedAlbum = MotionNaming.norm(baseTitle)
+        let candidates = decoded.results.filter { result in
+            guard let name = result.collectionName, let candidateArtist = result.artistName else { return false }
+            let a = MotionNaming.norm(candidateArtist)
+            return MotionNaming.norm(name) == wantedAlbum &&
+                (a == wantedArtist || a.contains(wantedArtist) || wantedArtist.contains(a))
+        }
+
+        for candidate in candidates {
+            guard let artwork = candidate.artworkUrl100,
+                  let url = URL(string: artwork),
+                  let candidateHash = await fingerprint(for: url) else { continue }
+            // Require both gradient structure (dHash) and broad light/dark layout (aHash) to agree.
+            // This is deliberately conservative: uncertain matches are rejected rather than borrowed.
+            let differenceDistance = (currentHash.difference ^ candidateHash.difference).nonzeroBitCount
+            let averageDistance = (currentHash.average ^ candidateHash.average).nonzeroBitCount
+            if differenceDistance <= 16 && averageDistance <= 18 { return baseTitle }
+        }
+        return nil
+    }
+
+    private static func fingerprint(for url: URL) async -> Fingerprint? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 32
+              ] as CFDictionary) else { return nil }
+
+        var pixels = [UInt8](repeating: 0, count: 9 * 8)
+        let colorSpace = CGColorSpaceCreateDeviceGray()
+        let rendered = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: 9, height: 8,
+                                          bitsPerComponent: 8, bytesPerRow: 9,
+                                          space: colorSpace, bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 9, height: 8))
+            return true
+        }
+        guard rendered else { return nil }
+
+        var difference: UInt64 = 0
+        for y in 0..<8 {
+            for x in 0..<8 {
+                if pixels[y * 9 + x] > pixels[y * 9 + x + 1] {
+                    difference |= (UInt64(1) << UInt64(y * 8 + x))
+                }
+            }
+        }
+
+        let sample = (0..<8).flatMap { y in (0..<8).map { x in pixels[y * 9 + x] } }
+        let average = Double(sample.reduce(0) { $0 + Int($1) }) / Double(sample.count)
+        var averageHash: UInt64 = 0
+        for (index, value) in sample.enumerated() where Double(value) >= average {
+            averageHash |= (UInt64(1) << UInt64(index))
+        }
+        return Fingerprint(difference: difference, average: averageHash)
+    }
+}
+
 // MARK: - Motion artwork lookup (public API, returns an HLS video playlist)
 
 enum MotionAPI {
@@ -390,7 +509,7 @@ actor MotionArtworkService {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var busy = false
 
-    private let storeKey = "motion.cache.v1"
+    private let storeKey = "motion.cache.v2"
     private let noneTTL: TimeInterval = 7 * 24 * 3600
     private let failureTTL: TimeInterval = 10 * 60
     private let maxQueued = 3
@@ -441,11 +560,11 @@ actor MotionArtworkService {
 
     // MARK: running a conversion
 
-    func process(key: String, artist: String, album: String, cfg: MotionConfig,
+    func process(key: String, artist: String, album: String, currentArtworkURL: URL?, cfg: MotionConfig,
                  progress: @escaping @Sendable (String) async -> Void) async {
         await acquire()
         failures[key] = nil
-        let outcome = await run(artist: artist, album: album, cfg: cfg, progress: progress)
+        let outcome = await run(artist: artist, album: album, currentArtworkURL: currentArtworkURL, cfg: cfg, progress: progress)
         switch outcome {
         case .ready(let u): entries[key] = Entry(url: u.absoluteString, date: Date()); persist()
         case .none: entries[key] = Entry(url: nil, date: Date()); persist()
@@ -455,12 +574,19 @@ actor MotionArtworkService {
         release()
     }
 
-    private func run(artist: String, album: String, cfg: MotionConfig,
+    private func run(artist: String, album: String, currentArtworkURL: URL?, cfg: MotionConfig,
                      progress: @escaping @Sendable (String) async -> Void) async -> Outcome {
         guard let host = GitHubHost(repoField: cfg.repo, branch: cfg.branch, folder: cfg.folder, token: cfg.token) else {
             return .failed("Set a GitHub repo (owner/repo) and token")
         }
-        let path = host.path(forSlug: MotionNaming.slug(artist: artist, album: album))
+
+        // Resolve the original-edition candidate before checking hosting, so the new edition-specific
+        // filename cannot accidentally reuse an older GIF generated from the wrong release.
+        let originalAlbum = await MotionEditionMatcher.originalAlbum(
+            artist: artist, album: album, currentArtworkURL: currentArtworkURL
+        )
+        let slug = MotionNaming.slug(artist: artist, album: album) + (originalAlbum == nil ? "" : "-original")
+        let path = host.path(forSlug: slug)
         guard let raw = host.rawURL(path: path) else { return .failed("Bad GitHub repo or folder") }
 
         await progress("Checking GitHub for existing animated artwork…")
@@ -471,12 +597,36 @@ actor MotionArtworkService {
         case .missing: break
         }
 
-        await progress("Looking up Apple Music motion artwork…")
+        await progress(originalAlbum == nil
+            ? "Looking up Apple Music motion artwork…"
+            : "Original album cover matches; looking up its animation…")
+
         let videoURL: URL
-        switch await MotionAPI.lookup(base: cfg.apiBase, artist: artist, album: album) {
-        case .found(let u): videoURL = u
-        case .none: return .none
-        case .failed(let m): return .failed(m)
+        if let originalAlbum {
+            switch await MotionAPI.lookup(base: cfg.apiBase, artist: artist, album: originalAlbum) {
+            case .found(let u):
+                videoURL = u
+            case .none:
+                // The original has no motion artwork; try the exact edition before giving up.
+                switch await MotionAPI.lookup(base: cfg.apiBase, artist: artist, album: album) {
+                case .found(let u): videoURL = u
+                case .none: return .none
+                case .failed(let m): return .failed(m)
+                }
+            case .failed:
+                // A transient lookup failure should not prevent the exact-edition attempt.
+                switch await MotionAPI.lookup(base: cfg.apiBase, artist: artist, album: album) {
+                case .found(let u): videoURL = u
+                case .none: return .none
+                case .failed(let m): return .failed(m)
+                }
+            }
+        } else {
+            switch await MotionAPI.lookup(base: cfg.apiBase, artist: artist, album: album) {
+            case .found(let u): videoURL = u
+            case .none: return .none
+            case .failed(let m): return .failed(m)
+            }
         }
 
         await progress("Converting motion artwork to a GIF (about 30 seconds, keep the app open)…")

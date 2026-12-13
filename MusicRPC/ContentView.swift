@@ -218,6 +218,14 @@ private struct SettingsScreen: View {
                     }
                 }
 
+                Section("Feature Studio") {
+                    NavigationLink {
+                        FeatureStudioView(settings: settings, engine: engine)
+                    } label: {
+                        SettingsLabel(title: "Feature Studio", symbol: "wand.and.stars", color: Kawaii.pink)
+                    }
+                }
+
                 Section("Lyrics") {
                     NavigationLink {
                         LyricsAppearanceForm(settings: settings)
