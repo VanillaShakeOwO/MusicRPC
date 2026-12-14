@@ -339,7 +339,7 @@ private struct PresenceTextPage: View {
                 TextRow(title: "Line 2", text: $settings.config.state, placeholder: "{artist}")
                 TextRow(title: "Cover Hover Text", text: $settings.config.largeText, placeholder: "{album}")
             } footer: {
-                Text("Use {title}, {artist}, {album} and {app}. The activity name is the text Discord shows next to \"Listening to\" in the member list and DM list, so it shows the artist by default.")
+                Text("Use {title}, {artist}, {album}, {albumArtist}, {source}, {app}, and {duration}. Activity type and advanced profile controls are in Feature Studio.")
             }
 
             Section {

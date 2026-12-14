@@ -20,7 +20,31 @@ struct AlbumRule: Codable, Identifiable, Equatable {
     var details: String = ""
     var state: String = ""
     var animatedArtworkURL: String = ""
+    var largeText: String = ""
+    var smallBadgeURL: String = ""
+    var smallBadgeText: String = ""
     var enabled: Bool = true
+
+    enum CodingKeys: String, CodingKey { case id, artist, album, activityName, details, state, animatedArtworkURL, largeText, smallBadgeURL, smallBadgeText, enabled }
+    init(id: UUID = UUID(), artist: String, album: String, activityName: String = "", details: String = "", state: String = "", animatedArtworkURL: String = "", largeText: String = "", smallBadgeURL: String = "", smallBadgeText: String = "", enabled: Bool = true) {
+        self.id = id; self.artist = artist; self.album = album; self.activityName = activityName
+        self.details = details; self.state = state; self.animatedArtworkURL = animatedArtworkURL
+        self.largeText = largeText; self.smallBadgeURL = smallBadgeURL; self.smallBadgeText = smallBadgeText; self.enabled = enabled
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        album = try c.decodeIfPresent(String.self, forKey: .album) ?? ""
+        activityName = try c.decodeIfPresent(String.self, forKey: .activityName) ?? ""
+        details = try c.decodeIfPresent(String.self, forKey: .details) ?? ""
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
+        animatedArtworkURL = try c.decodeIfPresent(String.self, forKey: .animatedArtworkURL) ?? ""
+        largeText = try c.decodeIfPresent(String.self, forKey: .largeText) ?? ""
+        smallBadgeURL = try c.decodeIfPresent(String.self, forKey: .smallBadgeURL) ?? ""
+        smallBadgeText = try c.decodeIfPresent(String.self, forKey: .smallBadgeText) ?? ""
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
 }
 
 struct ManualArtworkMatch: Codable, Identifiable, Equatable {
@@ -57,6 +81,7 @@ struct FeaturePreferences: Codable {
     var showSourceBadge = true
     var showAnimatedBadge = true
     var historyLimit = 200
+    var activeProfileID: UUID? = nil
 }
 
 @MainActor
@@ -85,6 +110,24 @@ final class MusicRPCFeatureStore: ObservableObject {
     private static func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
         guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
+    }
+
+    func matchingRule(artist: String, album: String) -> AlbumRule? {
+        let a = MotionNaming.norm(artist), b = MotionNaming.norm(album)
+        return rules.first { $0.enabled && MotionNaming.norm($0.artist) == a && MotionNaming.norm($0.album) == b }
+    }
+
+    func saveProfile(name: String, config: RPCConfig) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if let index = profiles.firstIndex(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) {
+            profiles[index].config = config
+            preferences.activeProfileID = profiles[index].id
+        } else {
+            let profile = RPCProfile(name: clean, config: config)
+            profiles.append(profile)
+            preferences.activeProfileID = profile.id
+        }
     }
 
     func record(_ track: Track) {
@@ -189,7 +232,7 @@ struct FeatureStudioView: View {
                 Button("Save current settings as profile") {
                     let name = newProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !name.isEmpty else { return }
-                    store.profiles.append(RPCProfile(name: name, config: settings.config))
+                    store.saveProfile(name: name, config: settings.config)
                     newProfileName = ""
                 }
                 ForEach(store.profiles) { profile in
@@ -197,12 +240,44 @@ struct FeatureStudioView: View {
                         VStack(alignment: .leading) {
                             Text(profile.name).fontWeight(.semibold)
                             Text(profile.config.details + " · " + profile.config.state).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            if store.preferences.activeProfileID == profile.id { Text("Active profile").font(.caption2).foregroundStyle(Kawaii.pinkDeep) }
                         }
                         Spacer()
-                        Button("Load") { settings.config = profile.config }
-                        Button(role: .destructive) { store.profiles.removeAll { $0.id == profile.id } } label: { Image(systemName: "trash") }
+                        Button("Load") { settings.config = profile.config; store.preferences.activeProfileID = profile.id }
+                        Button("Update") { store.saveProfile(name: profile.name, config: settings.config) }
+                        Button(role: .destructive) {
+                            store.profiles.removeAll { $0.id == profile.id }
+                            if store.preferences.activeProfileID == profile.id { store.preferences.activeProfileID = nil }
+                        } label: { Image(systemName: "trash") }
                     }
                 }
+            }
+
+            Section("Advanced Discord presence") {
+                Picker("Activity type", selection: $settings.config.activityType) {
+                    Text("Listening").tag(2)
+                    Text("Playing").tag(0)
+                    Text("Watching").tag(3)
+                    Text("Competing").tag(5)
+                }
+                Picker("Track transition", selection: $settings.config.transitionStyle) {
+                    Text("Instant").tag("Instant")
+                    Text("Gentle (short delay)").tag("Gentle")
+                }
+                Picker("Online status", selection: $settings.config.status) {
+                    Text("Online").tag("online")
+                    Text("Idle").tag("idle")
+                    Text("Do Not Disturb").tag("dnd")
+                    Text("Invisible").tag("invisible")
+                }
+                Toggle("Use custom small badge", isOn: $settings.config.customBadgeEnabled)
+                if settings.config.customBadgeEnabled {
+                    TextField("Badge image URL (HTTPS)", text: $settings.config.customBadgeURL)
+                        .textInputAutocapitalization(.never).keyboardType(.URL)
+                    TextField("Badge hover text", text: $settings.config.customBadgeText)
+                }
+                Text("Custom badges are registered as Discord external assets. The image URL must be publicly reachable over HTTPS.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
 
             Section("Manual album artwork matches") {
@@ -233,11 +308,13 @@ struct FeatureStudioView: View {
             Section("Per-album rules") {
                 TextField("Artist", text: $ruleArtist)
                 TextField("Album", text: $ruleAlbum)
+                Text("Rules can override activity name, both text lines, artwork hover text, and a custom small badge.").font(.footnote).foregroundStyle(.secondary)
                 Button("Create rule for current song") {
-                    let a = ruleArtist.isEmpty ? engine.currentTrack?.artist ?? "" : ruleArtist
+                    let a = ruleArtist.isEmpty ? engine.currentTrack?.albumArtist ?? engine.currentTrack?.artist ?? "" : ruleArtist
                     let b = ruleAlbum.isEmpty ? engine.currentTrack?.album ?? "" : ruleAlbum
                     guard !a.isEmpty, !b.isEmpty else { return }
-                    store.rules.append(AlbumRule(artist: a, album: b))
+                    store.rules.removeAll { MotionNaming.norm($0.artist) == MotionNaming.norm(a) && MotionNaming.norm($0.album) == MotionNaming.norm(b) }
+                    store.rules.insert(AlbumRule(artist: a, album: b), at: 0)
                     ruleArtist = ""; ruleAlbum = ""
                 }
                 ForEach(store.rules) { rule in
@@ -250,8 +327,18 @@ struct FeatureStudioView: View {
                         Button(role: .destructive) { store.rules.removeAll { $0.id == rule.id } } label: { Image(systemName: "trash") }
                     }
                 }
-                Text("Per-album presence overrides are outside this artwork-focused phase.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                ForEach($store.rules) { $rule in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Customize: \(rule.album)").font(.caption.weight(.semibold))
+                        TextField("Activity name override", text: $rule.activityName)
+                        TextField("Details override", text: $rule.details)
+                        TextField("State override", text: $rule.state)
+                        TextField("Cover hover text override", text: $rule.largeText)
+                        TextField("Small badge image URL (HTTPS)", text: $rule.smallBadgeURL)
+                            .textInputAutocapitalization(.never).keyboardType(.URL)
+                        TextField("Small badge hover text", text: $rule.smallBadgeText)
+                    }
+                }
             }
 
             Section("Listening history") {

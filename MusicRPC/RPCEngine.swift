@@ -84,7 +84,7 @@ final class RPCEngine: ObservableObject {
     }
 
     private func tick() async {
-        let c = settings.config
+        var c = settings.config
         guard c.enabled else {
             statusMessage = "Paused"
             sendClear(c)
@@ -132,6 +132,17 @@ final class RPCEngine: ObservableObject {
         }
         statusMessage = "\(track.source.rawValue): \(track.title) - \(track.artist)" + (track.isPlaying ? "" : " (paused)")
 
+        // Album-specific overrides are layered over the global profile without mutating saved settings.
+        if let rule = MusicRPCFeatureStore.shared.matchingRule(artist: track.albumArtist ?? track.artist, album: track.album) {
+            if !rule.activityName.isEmpty { c.activityName = rule.activityName }
+            if !rule.details.isEmpty { c.details = rule.details }
+            if !rule.state.isEmpty { c.state = rule.state }
+            if !rule.largeText.isEmpty { c.largeText = rule.largeText }
+            if !rule.smallBadgeURL.isEmpty { c.customBadgeEnabled = true; c.customBadgeURL = rule.smallBadgeURL }
+            if !rule.smallBadgeText.isEmpty { c.customBadgeText = rule.smallBadgeText }
+            if !rule.animatedArtworkURL.isEmpty { c.animatedArtworkEnabled = true; c.animatedArtworkURL = rule.animatedArtworkURL }
+        }
+
         let nowMs = Int(Date().timeIntervalSince1970 * 1000)
         let startMs = nowMs - track.positionMs
 
@@ -154,7 +165,14 @@ final class RPCEngine: ObservableObject {
         // Discord promotes the small image to the big slot when there is no large image, so the Apple Music
         // icon would replace a missing album cover. Only send the badge when the cover itself is present.
         var smallKey: String?
-        if c.showSmallBadge, large.key != nil {
+        var resolvedSmallText = c.showSmallBadge ? format(c.smallBadgeText, track) : nil
+        if large.key != nil, c.customBadgeEnabled,
+           let badgeURL = URL(string: c.customBadgeURL), AnimatedArtworkURL.isAllowedPublicHTTPS(badgeURL),
+           !c.applicationID.isEmpty {
+            smallKey = await externalAsset(badgeURL, appID: c.applicationID)
+            resolvedSmallText = format(c.customBadgeText, track)
+        }
+        if c.showSmallBadge, large.key != nil, smallKey == nil {
             if track.source == .appleMusic {
                 // Fetch Apple's official Music app icon and register it as an
                 // external Discord asset so it can be used as the small RPC image.
@@ -192,15 +210,21 @@ final class RPCEngine: ObservableObject {
             largeImage: large.key,
             largeText: format(c.largeText, track),
             smallImage: smallKey,
-            smallText: c.showSmallBadge ? format(c.smallBadgeText, track) : nil,
+            smallText: resolvedSmallText,
             startTimestamp: c.showTimestamps && !paused ? startMs : nil,
             endTimestamp: c.showTimestamps && !paused && track.durationMs > 0 ? startMs + track.durationMs : nil,
-            status: c.status
+            status: c.status,
+            activityType: [0, 2, 3, 5].contains(c.activityType) ? c.activityType : 2
         )
 
         // The song may have changed, or the user may have pressed Stop, while we were awaiting the network.
         guard running, !Task.isCancelled else { return }
         artworkRetryAt = large.retry ? Date().addingTimeInterval(30) : nil
+        if c.transitionStyle == "Gentle" {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard running, currentTrack?.title == track.title,
+                  currentTrack?.artist == track.artist, currentTrack?.album == track.album else { return }
+        }
         gateway.updatePresence(payload)
     }
 
@@ -431,7 +455,15 @@ final class RPCEngine: ObservableObject {
             .replacingOccurrences(of: "{title}", with: t.title)
             .replacingOccurrences(of: "{artist}", with: t.artist)
             .replacingOccurrences(of: "{album}", with: t.album)
+            .replacingOccurrences(of: "{albumArtist}", with: t.albumArtist ?? t.artist)
+            .replacingOccurrences(of: "{source}", with: t.source.rawValue)
             .replacingOccurrences(of: "{app}", with: t.source.rawValue)
+            .replacingOccurrences(of: "{duration}", with: t.durationMs > 0 ? Self.formatDuration(t.durationMs) : "")
+    }
+
+    private static func formatDuration(_ milliseconds: Int) -> String {
+        let seconds = max(0, milliseconds / 1000)
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     /// Converts an image URL into a Discord "mp:external/..." asset key.

@@ -35,6 +35,12 @@ struct RPCConfig: Codable {
     var spotifyClientID: String = AppDefaults.spotifyClientID
     var applicationID: String = ""
     var status: String = "online"
+    /// Discord activity type: 0 Playing, 2 Listening, 3 Watching, 5 Competing.
+    var activityType: Int = 2
+    var transitionStyle: String = "Instant" // Instant | Gentle
+    var customBadgeEnabled: Bool = false
+    var customBadgeURL: String = ""
+    var customBadgeText: String = "{app}"
     
     // The activity name is what Discord shows next to "Listening to" in the member list and DM list (the mini
     // presence), so it defaults to the artist.
@@ -82,7 +88,7 @@ struct RPCConfig: Codable {
     var lyricsKaraoke: Bool = true                // words fill as they are sung; off = the whole line lights up
     var lyricsMotion: Bool = true                 // drifting background and held-word swell
 
-    var configVersion: Int = 2
+    var configVersion: Int = 3
 
     init() {}
 
@@ -90,6 +96,7 @@ struct RPCConfig: Codable {
     // (which don't have the newer keys) keep loading instead of resetting to defaults.
     enum CodingKeys: String, CodingKey {
         case enabled, showAppleMusic, showSpotify, spotifyClientID, applicationID, status
+        case activityType, transitionStyle, customBadgeEnabled, customBadgeURL, customBadgeText
         case activityName, details, state, largeText, idleText
         case showArtwork, showTimestamps, showSmallBadge, smallBadgeText, appleMusicAssetKey, spotifyAssetKey
         case animatedArtworkEnabled, animatedArtworkURL, animatedArtworkFallbackToStatic
@@ -107,6 +114,12 @@ struct RPCConfig: Codable {
         spotifyClientID = AppDefaults.spotifyClientID   // fixed; any stored value is ignored
         applicationID = try c.decodeIfPresent(String.self, forKey: .applicationID) ?? d.applicationID
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? d.status
+        activityType = try c.decodeIfPresent(Int.self, forKey: .activityType) ?? d.activityType
+        if ![0, 2, 3, 5].contains(activityType) { activityType = 2 }
+        transitionStyle = try c.decodeIfPresent(String.self, forKey: .transitionStyle) ?? d.transitionStyle
+        customBadgeEnabled = try c.decodeIfPresent(Bool.self, forKey: .customBadgeEnabled) ?? d.customBadgeEnabled
+        customBadgeURL = try c.decodeIfPresent(String.self, forKey: .customBadgeURL) ?? d.customBadgeURL
+        customBadgeText = try c.decodeIfPresent(String.self, forKey: .customBadgeText) ?? d.customBadgeText
         let version = try c.decodeIfPresent(Int.self, forKey: .configVersion) ?? 1
         var name = try c.decodeIfPresent(String.self, forKey: .activityName) ?? d.activityName
         // Older versions defaulted to "Music". Move those to the artist so the mini presence shows it,
@@ -141,7 +154,7 @@ struct RPCConfig: Codable {
         lyricsBlur = try c.decodeIfPresent(Double.self, forKey: .lyricsBlur) ?? d.lyricsBlur
         lyricsKaraoke = try c.decodeIfPresent(Bool.self, forKey: .lyricsKaraoke) ?? d.lyricsKaraoke
         lyricsMotion = try c.decodeIfPresent(Bool.self, forKey: .lyricsMotion) ?? d.lyricsMotion
-        configVersion = 2
+        configVersion = 3
     }
 
     private static let defaults = RPCConfig()
@@ -222,4 +235,5 @@ struct PresencePayload {
     let startTimestamp: Int?
     let endTimestamp: Int?
     let status: String
+    var activityType: Int = 2
 }

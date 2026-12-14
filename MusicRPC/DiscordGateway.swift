@@ -34,7 +34,7 @@ final class DiscordGateway: NSObject, ObservableObject {
     }
 
     func updatePresence(_ p: PresencePayload) {
-        var a: [String: Any] = ["name": p.name, "type": 2]   // 2 = Listening
+        var a: [String: Any] = ["name": p.name, "type": p.activityType]
         if !p.applicationID.isEmpty { a["application_id"] = p.applicationID }
         if !p.details.isEmpty { a["details"] = p.details }
         if !p.state.isEmpty { a["state"] = p.state }
