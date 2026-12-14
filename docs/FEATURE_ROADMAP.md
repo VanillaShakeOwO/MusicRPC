@@ -54,3 +54,7 @@
 ## Phase 2 status — artwork intelligence
 
 Implemented in the Phase 2 source update: iTunes plus MusicBrainz/Cover Art Archive edition matching with conservative cover fingerprints; manual album/artist overrides and direct animated URL priority; saved artwork preview/download and static-cover override; and live Now Playing cover effects and badges. See `PHASE2_ARTWORK_INTELLIGENCE.md` for behavior and limitations.
+
+## Phase 3 — Discord presence and profiles
+
+Implemented in `PHASE3_DISCORD_PRESENCE.md`: activity type selection, additional template tokens, custom Discord small badge, per-album presence overrides, profile save/load/update/delete, and gentle delayed presence updates. The Gentle transition is a delay because Discord's Gateway does not provide a presence-card crossfade API.
