@@ -305,7 +305,7 @@ private struct SourcesPage: View {
                     }
                 Toggle("Spotify", isOn: $settings.config.showSpotify)
             } footer: {
-                Text("Apple Music is read from the Music app. SoundCloud currently uses public track-link import because iOS does not expose its private live playback session to MusicRPC.")
+                Text("SoundCloud live detection is experimental and uses an unsupported iOS MediaRemote interface. It may not work on every iOS build. Public track-link import remains available as a fallback.")
             }
 
             if settings.config.showSpotify {
@@ -335,7 +335,7 @@ private struct SourcesPage: View {
                     Button("Clear SoundCloud Import", role: .destructive) { engine.clearSoundCloudImport(); soundCloudLink = "" }
                 }
             } header: { Text("SoundCloud") } footer: {
-                Text("Paste a public SoundCloud track link to import its title, uploader, and cover. The SoundCloud logo is used as the small Discord badge; the track cover remains the large image. iOS does not currently let MusicRPC read SoundCloud's live playback state directly, so this import stays active until you clear it.")
+                Text("MusicRPC first attempts experimental system Now Playing metadata detection while SoundCloud is the active player. If iOS blocks that private interface, paste a public track link as a manual fallback. The SoundCloud logo remains the small Discord badge; track artwork remains the large image and your existing presence formatting is preserved.")
             }
         }
         .kawaiiForm()

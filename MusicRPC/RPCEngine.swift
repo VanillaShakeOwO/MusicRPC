@@ -117,12 +117,17 @@ final class RPCEngine: ObservableObject {
 
         var apple: Track?
         var spotifyTrack: Track?
+        // Experimental: ask MediaRemote which app owns the system Now Playing session.
+        // This is a private, best-effort interface; nil simply falls through to normal sources.
+        let soundCloudLive = await SoundCloudMetadataProbe.current()
         if c.showAppleMusic { apple = await AppleMusicSource.current() }
-        if apple?.isPlaying != true, c.showSpotify { spotifyTrack = await pollSpotify(c) }
+        if apple?.isPlaying != true, soundCloudLive?.isPlaying != true, c.showSpotify { spotifyTrack = await pollSpotify(c) }
 
         var found: Track?
         if let sharedSoundCloud = importedSoundCloudTrack {
             found = sharedSoundCloud
+        } else if let liveSoundCloud = soundCloudLive {
+            found = liveSoundCloud
         } else if let a = apple, a.isPlaying {
             found = a
         } else if let s = spotifyTrack, s.isPlaying {
