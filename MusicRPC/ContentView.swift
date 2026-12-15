@@ -31,6 +31,12 @@ struct ContentView: View {
                 .tag(2)
         }
         .tint(Kawaii.pinkDeep)
+        .onOpenURL { url in
+            guard url.scheme == "musicrpc", url.host == "soundcloud",
+                  let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let shared = components.queryItems?.first(where: { $0.name == "url" })?.value else { return }
+            Task { await engine.importSoundCloudLink(shared) }
+        }
         .modifier(RoundedDesign())
         .preferredColorScheme(.light)
         .task(id: engine.coverURL ?? engine.currentTrack?.artworkURL) {
@@ -281,6 +287,7 @@ private struct AccountPage: View {
 private struct SourcesPage: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
+    @State private var soundCloudLink = ""
 
     var body: some View {
         Form {
@@ -298,7 +305,7 @@ private struct SourcesPage: View {
                     }
                 Toggle("Spotify", isOn: $settings.config.showSpotify)
             } footer: {
-                Text("Apple Music is read from the Music app.")
+                Text("Apple Music is read from the Music app. SoundCloud currently uses public track-link import because iOS does not expose its private live playback session to MusicRPC.")
             }
 
             if settings.config.showSpotify {
@@ -312,6 +319,23 @@ private struct SourcesPage: View {
                 } footer: {
                     Text("Spotify needs musicrpc://spotify added as a redirect URI in its developer app, and your account listed under Users and Access there. If your Spotify is linked to Discord, Discord also shows its own Spotify status. To show only this card, turn off \"Display Spotify as your status\" in Discord under Settings, Connections, Spotify.")
                 }
+            }
+
+            Section {
+                TextField("Paste a SoundCloud track URL", text: $soundCloudLink)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                Button { Task { await engine.importSoundCloudLink(soundCloudLink) } } label: {
+                    Label("Import SoundCloud Track", systemImage: "cloud.fill")
+                }
+                .disabled(soundCloudLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if !engine.soundCloudImportStatus.isEmpty { Text(engine.soundCloudImportStatus).font(.footnote).foregroundStyle(.secondary) }
+                if engine.importedSoundCloudTrack != nil {
+                    Button("Clear SoundCloud Import", role: .destructive) { engine.clearSoundCloudImport(); soundCloudLink = "" }
+                }
+            } header: { Text("SoundCloud") } footer: {
+                Text("Paste a public SoundCloud track link to import its title, uploader, and cover. The SoundCloud logo is used as the small Discord badge; the track cover remains the large image. iOS does not currently let MusicRPC read SoundCloud's live playback state directly, so this import stays active until you clear it.")
             }
         }
         .kawaiiForm()

@@ -11,6 +11,8 @@ final class RPCEngine: ObservableObject {
     @Published var artworkStatus = ""
     @Published var coverURL: URL?
     @Published var spotifyStatus = ""
+    @Published var soundCloudImportStatus = ""
+    @Published private(set) var importedSoundCloudTrack: Track?
 
     let spotify = SpotifyAuth()
     private let settings: SettingsStore
@@ -68,6 +70,28 @@ final class RPCEngine: ObservableObject {
         }
     }
 
+    /// Imports a public SoundCloud track link. This is an explicit fallback because iOS does not
+    /// provide third-party apps with unrestricted access to SoundCloud's live player metadata.
+    func importSoundCloudLink(_ value: String) async {
+        soundCloudImportStatus = "Resolving SoundCloud link…"
+        do {
+            let track = try await SoundCloudSource.resolve(sharedURL: value)
+            importedSoundCloudTrack = track
+            currentTrack = track
+            coverURL = track.artworkURL
+            soundCloudImportStatus = "Imported: \(track.title). Clear this import when you stop listening."
+            lastSignature = nil
+        } catch {
+            soundCloudImportStatus = error.localizedDescription
+        }
+    }
+
+    func clearSoundCloudImport() {
+        importedSoundCloudTrack = nil
+        soundCloudImportStatus = "SoundCloud link cleared."
+        lastSignature = nil
+    }
+
     func stop() {
         running = false
         loopTask?.cancel()
@@ -97,7 +121,9 @@ final class RPCEngine: ObservableObject {
         if apple?.isPlaying != true, c.showSpotify { spotifyTrack = await pollSpotify(c) }
 
         var found: Track?
-        if let a = apple, a.isPlaying {
+        if let sharedSoundCloud = importedSoundCloudTrack {
+            found = sharedSoundCloud
+        } else if let a = apple, a.isPlaying {
             found = a
         } else if let s = spotifyTrack, s.isPlaying {
             found = s
@@ -166,33 +192,33 @@ final class RPCEngine: ObservableObject {
         // icon would replace a missing album cover. Only send the badge when the cover itself is present.
         var smallKey: String?
         var resolvedSmallText = c.showSmallBadge ? format(c.smallBadgeText, track) : nil
-        if large.key != nil, c.customBadgeEnabled,
+        var badgeRetry = false
+        if large.key != nil, track.source != .soundcloud, c.customBadgeEnabled,
            let badgeURL = URL(string: c.customBadgeURL), AnimatedArtworkURL.isAllowedPublicHTTPS(badgeURL),
            !c.applicationID.isEmpty {
             smallKey = await externalAsset(badgeURL, appID: c.applicationID)
             resolvedSmallText = format(c.customBadgeText, track)
         }
-        if c.showSmallBadge, large.key != nil, smallKey == nil {
-            if track.source == .appleMusic {
-                // Fetch Apple's official Music app icon and register it as an
-                // external Discord asset so it can be used as the small RPC image.
+        if (c.showSmallBadge || track.source == .soundcloud), large.key != nil, smallKey == nil {
+            switch track.source {
+            case .appleMusic:
                 if !c.applicationID.isEmpty, let appIconURL = await AppleMusicSource.appIconURL() {
                     smallKey = await externalAsset(appIconURL, appID: c.applicationID)
                 }
-                // Keep the user's configured asset key as a fallback if Apple's
-                // lookup service is temporarily unavailable.
-                if smallKey == nil, !c.appleMusicAssetKey.isEmpty {
-                    smallKey = c.appleMusicAssetKey
-                }
-            } else {
-                // Spotify's official app icon (from Apple's App Store lookup), registered as an external asset.
+                if smallKey == nil, !c.appleMusicAssetKey.isEmpty { smallKey = c.appleMusicAssetKey }
+            case .spotify:
                 if !c.applicationID.isEmpty, let iconURL = await SpotifySource.appIconURL() {
                     smallKey = await externalAsset(iconURL, appID: c.applicationID)
                 }
-                // Fall back to an asset the user uploaded themselves, if there is one.
-                if smallKey == nil, !c.spotifyAssetKey.isEmpty {
-                    smallKey = c.spotifyAssetKey
+                if smallKey == nil, !c.spotifyAssetKey.isEmpty { smallKey = c.spotifyAssetKey }
+            case .soundcloud:
+                if !c.applicationID.isEmpty {
+                    if let iconURL = await SoundCloudSource.appIconURL() {
+                        smallKey = await externalAsset(iconURL, appID: c.applicationID)
+                    }
+                    badgeRetry = smallKey == nil
                 }
+                resolvedSmallText = "SoundCloud"
             }
         }
 
@@ -219,7 +245,7 @@ final class RPCEngine: ObservableObject {
 
         // The song may have changed, or the user may have pressed Stop, while we were awaiting the network.
         guard running, !Task.isCancelled else { return }
-        artworkRetryAt = large.retry ? Date().addingTimeInterval(30) : nil
+        artworkRetryAt = (large.retry || badgeRetry) ? Date().addingTimeInterval(30) : nil
         if c.transitionStyle == "Gentle" {
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard running, currentTrack?.title == track.title,

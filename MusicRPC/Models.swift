@@ -163,6 +163,7 @@ struct RPCConfig: Codable {
 enum MusicSource: String, Codable {
     case appleMusic = "Apple Music"
     case spotify = "Spotify"
+    case soundcloud = "SoundCloud"
 }
 
 struct Track: Identifiable, Equatable {
