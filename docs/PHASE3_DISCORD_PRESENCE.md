@@ -21,3 +21,11 @@
 ## Validation
 
 `swiftc -frontend -parse MusicRPC/*.swift` passed. This is syntax parsing only; it is not an Xcode typecheck, archive, or device test. Build with the existing XcodeGen/GitHub Actions workflow and test each activity type, profile operation, custom badge URL, and album rule on-device.
+
+## SoundCloud source (shared-link import)
+
+This update adds a SoundCloud track-link import path to Music Sources. It resolves public SoundCloud URLs through SoundCloud's public oEmbed endpoint, obtains the track title/uploader/thumbnail, and routes the imported item through the existing RPC engine. For SoundCloud tracks, the large Discord image remains the track artwork and the small Discord image is forced to the official SoundCloud app icon (registered as an external Discord asset). Existing activity text templates are not rewritten.
+
+Important platform boundary: iOS does not provide a public API that lets an unrelated app read SoundCloud's private live playback session. The import therefore remains active until the user clears it; it does not claim to know real pause/resume state, elapsed position, duration, or album metadata. oEmbed does not provide those fields. The SoundCloud API itself requires a registered application and OAuth 2.1/PKCE for user-scoped access; this implementation deliberately avoids requiring credentials for basic public-link metadata.
+
+The app also accepts `musicrpc://soundcloud?url=<percent-encoded-track-url>` as an import deep link. A future share extension can send links through this route without changing the presence payload format.
