@@ -305,7 +305,7 @@ private struct SourcesPage: View {
                     }
                 Toggle("Spotify", isOn: $settings.config.showSpotify)
             } footer: {
-                Text("SoundCloud live detection is experimental and uses an unsupported iOS MediaRemote interface. It may not work on every iOS build. Public track-link import remains available as a fallback.")
+                Text("SoundCloud detection uses an experimental, time-limited system metadata probe. iOS may deny access; manual public-track import remains available as a fallback.")
             }
 
             if settings.config.showSpotify {
@@ -322,6 +322,14 @@ private struct SourcesPage: View {
             }
 
             Section {
+                HStack {
+                    Text("Live detection")
+                    Spacer()
+                    Text(engine.soundCloudDetectionStatus)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                }
                 TextField("Paste a SoundCloud track URL", text: $soundCloudLink)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -335,7 +343,7 @@ private struct SourcesPage: View {
                     Button("Clear SoundCloud Import", role: .destructive) { engine.clearSoundCloudImport(); soundCloudLink = "" }
                 }
             } header: { Text("SoundCloud") } footer: {
-                Text("MusicRPC first attempts experimental system Now Playing metadata detection while SoundCloud is the active player. If iOS blocks that private interface, paste a public track link as a manual fallback. The SoundCloud logo remains the small Discord badge; track artwork remains the large image and your existing presence formatting is preserved.")
+                Text("Live detection is experimental and may be blocked by iOS entitlement checks. If unavailable, paste a public track link. The SoundCloud logo remains the small Discord badge; track artwork remains the large image and your existing presence formatting is preserved.")
             }
         }
         .kawaiiForm()

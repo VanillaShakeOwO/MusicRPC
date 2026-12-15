@@ -46,6 +46,30 @@ enum SoundCloudSource {
         return icon
     }
 
+    /// Best-effort artwork lookup using Apple's public iTunes catalog; no SoundCloud API key is needed.
+    static func lookupArtwork(title: String, artist: String) async -> URL? {
+        var components = URLComponents(string: "https://itunes.apple.com/search")!
+        components.queryItems = [
+            URLQueryItem(name: "term", value: "\(artist) \(title)"),
+            URLQueryItem(name: "entity", value: "song"),
+            URLQueryItem(name: "limit", value: "8")
+        ]
+        struct SearchResponse: Decodable { let results: [Result] }
+        struct Result: Decodable { let trackName: String?; let artistName: String?; let artworkUrl100: String? }
+        guard let url = components.url,
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(SearchResponse.self, from: data) else { return nil }
+        let normalizedTitle = title.lowercased()
+        let normalizedArtist = artist.lowercased()
+        let match = decoded.results.first { result in
+            (result.trackName?.lowercased().contains(normalizedTitle) == true) &&
+            (result.artistName?.lowercased().contains(normalizedArtist) == true)
+        } ?? decoded.results.first
+        guard let raw = match?.artworkUrl100 else { return nil }
+        return URL(string: raw.replacingOccurrences(of: "100x100bb", with: "600x600bb"))
+    }
+
     /// Resolves a user-shared SoundCloud track URL into title, uploader, and cover art.
     /// oEmbed does not expose live playback state, duration, or album metadata.
     static func resolve(sharedURL: String) async throws -> Track {

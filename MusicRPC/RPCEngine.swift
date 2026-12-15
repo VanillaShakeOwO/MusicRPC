@@ -12,6 +12,7 @@ final class RPCEngine: ObservableObject {
     @Published var coverURL: URL?
     @Published var spotifyStatus = ""
     @Published var soundCloudImportStatus = ""
+    @Published private(set) var soundCloudDetectionStatus = "Waiting for RPC to start"
     @Published private(set) var importedSoundCloudTrack: Track?
 
     let spotify = SpotifyAuth()
@@ -117,9 +118,10 @@ final class RPCEngine: ObservableObject {
 
         var apple: Track?
         var spotifyTrack: Track?
-        // Experimental: ask MediaRemote which app owns the system Now Playing session.
-        // This is a private, best-effort interface; nil simply falls through to normal sources.
+        // Best-effort private MediaRemote probe. It is isolated and time-bounded; failure
+        // simply falls back to the existing sources and never blocks the RPC loop.
         let soundCloudLive = await SoundCloudMetadataProbe.current()
+        soundCloudDetectionStatus = SoundCloudMetadataProbe.status
         if c.showAppleMusic { apple = await AppleMusicSource.current() }
         if apple?.isPlaying != true, soundCloudLive?.isPlaying != true, c.showSpotify { spotifyTrack = await pollSpotify(c) }
 

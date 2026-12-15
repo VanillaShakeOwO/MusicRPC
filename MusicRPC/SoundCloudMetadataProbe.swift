@@ -1,79 +1,190 @@
 import Foundation
-import UIKit
-import MediaPlayer
+import CoreFoundation
 import Darwin
 
-/// Experimental reader for the system Now Playing session.
-/// This uses private MediaRemote symbols and is deliberately isolated behind dlsym so
-/// the app still launches if Apple removes or changes the framework/symbols.
-/// It is not a supported iOS API and may return nil on stock or future iOS builds.
+/// Best-effort reader for the system Now Playing session.
+/// MediaRemote is private and may be denied by iOS entitlements. All symbol lookups are optional,
+/// the callback is time-bounded, and no artwork blobs are force-cast or decoded here.
 enum SoundCloudMetadataProbe {
-    private static let framework: UnsafeMutableRawPointer? =
-        dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY)
+    private static let soundCloudBundleID = "com.soundcloud.TouchApp"
+    private static let frameworkPath = "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote"
+    private static let callbackQueue = DispatchQueue(label: "musicrpc.soundcloud.mediaremote.callback")
+    private static let stateLock = NSLock()
+    private static var cachedHandle: UnsafeMutableRawPointer?
+    private static var attemptedLoad = false
+    private(set) static var status = "Waiting for MediaRemote check"
 
-    private typealias InfoCallback = @convention(block) (NSDictionary?) -> Void
-    private typealias InfoGetter = @convention(c) (DispatchQueue, InfoCallback) -> Void
-    private typealias AppCallback = @convention(block) (NSString?) -> Void
-    private typealias AppGetter = @convention(c) (DispatchQueue, AppCallback) -> Void
+    private typealias InfoCallback = @convention(c) (DispatchQueue, @escaping ([String: Any]?) -> Void) -> Void
+    private typealias DisplayIDCallback = @convention(c) (DispatchQueue, @escaping (CFString?) -> Void) -> Void
+    private typealias IsPlayingCallback = @convention(c) (DispatchQueue, @escaping (Bool) -> Void) -> Void
 
-    private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
-        guard let framework, let address = dlsym(framework, name) else { return nil }
-        return unsafeBitCast(address, to: type)
+    private final class BoolCompletionGate {
+        private let lock = NSLock()
+        private var completed = false
+        private let continuation: CheckedContinuation<Bool?, Never>
+        init(_ continuation: CheckedContinuation<Bool?, Never>) { self.continuation = continuation }
+        func finish(_ value: Bool?) {
+            lock.lock()
+            guard !completed else { lock.unlock(); return }
+            completed = true
+            lock.unlock()
+            continuation.resume(returning: value)
+        }
+    }
+
+    private final class StringCompletionGate {
+        private let lock = NSLock()
+        private var completed = false
+        private let continuation: CheckedContinuation<String?, Never>
+        init(_ continuation: CheckedContinuation<String?, Never>) { self.continuation = continuation }
+        func finish(_ value: String?) {
+            lock.lock()
+            guard !completed else { lock.unlock(); return }
+            completed = true
+            lock.unlock()
+            continuation.resume(returning: value)
+        }
+    }
+
+    private final class CompletionGate {
+        private let lock = NSLock()
+        private var completed = false
+        private let continuation: CheckedContinuation<[String: Any]?, Never>
+
+        init(_ continuation: CheckedContinuation<[String: Any]?, Never>) {
+            self.continuation = continuation
+        }
+
+        func finish(_ value: [String: Any]?) {
+            lock.lock()
+            guard !completed else { lock.unlock(); return }
+            completed = true
+            lock.unlock()
+            continuation.resume(returning: value)
+        }
+    }
+
+    private static func setStatus(_ value: String) {
+        stateLock.lock(); status = value; stateLock.unlock()
+    }
+
+    private static func function() -> InfoCallback? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        if !attemptedLoad {
+            attemptedLoad = true
+            cachedHandle = dlopen(frameworkPath, RTLD_NOW | RTLD_LOCAL)
+        }
+        guard let handle = cachedHandle,
+              let symbol = dlsym(handle, "MRMediaRemoteGetNowPlayingInfo") else { return nil }
+        return unsafeBitCast(symbol, to: InfoCallback.self)
+    }
+
+    private static func fetchInfo(timeout: TimeInterval = 1.25) async -> [String: Any]? {
+        guard let getInfo = function() else {
+            setStatus("MediaRemote unavailable on this iOS build")
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            let gate = CompletionGate(continuation)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                gate.finish(nil)
+            }
+            callbackQueue.async {
+                getInfo(callbackQueue) { info in
+                    gate.finish(info)
+                }
+            }
+        }
+    }
+
+    private static func fetchDisplayID(timeout: TimeInterval = 1.25) async -> String? {
+        stateLock.lock()
+        let handle = cachedHandle
+        stateLock.unlock()
+        guard let handle, let symbol = dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationDisplayID") else { return nil }
+        let getDisplayID = unsafeBitCast(symbol, to: DisplayIDCallback.self)
+        return await withCheckedContinuation { continuation in
+            let gate = StringCompletionGate(continuation)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { gate.finish(nil) }
+            callbackQueue.async { getDisplayID(callbackQueue) { value in
+                gate.finish(value.map { $0 as String })
+            } }
+        }
+    }
+
+    private static func fetchIsPlaying(timeout: TimeInterval = 0.8) async -> Bool? {
+        stateLock.lock()
+        let handle = cachedHandle
+        stateLock.unlock()
+        guard let handle, let symbol = dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") else { return nil }
+        let getIsPlaying = unsafeBitCast(symbol, to: IsPlayingCallback.self)
+        return await withCheckedContinuation { continuation in
+            let gate = BoolCompletionGate(continuation)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { gate.finish(nil) }
+            callbackQueue.async { getIsPlaying(callbackQueue) { value in gate.finish(value) } }
+        }
+    }
+
+    private static func string(_ info: [String: Any], keys: [String]) -> String? {
+        for key in keys {
+            if let value = info[key] as? String {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return nil
+    }
+
+    private static func number(_ info: [String: Any], keys: [String]) -> Double? {
+        for key in keys {
+            if let value = info[key] as? NSNumber { return value.doubleValue }
+            if let value = info[key] as? Double { return value }
+        }
+        return nil
     }
 
     static func current() async -> Track? {
-        guard let getApp: AppGetter = symbol("MRMediaRemoteGetNowPlayingApplicationDisplayID", as: AppGetter.self),
-              let getInfo: InfoGetter = symbol("MRMediaRemoteGetNowPlayingInfo", as: InfoGetter.self) else {
+        guard let info = await fetchInfo() else {
+            if status == "MediaRemote unavailable on this iOS build" { return nil }
+            setStatus("No response from MediaRemote (access may be restricted)")
             return nil
         }
 
-        let appID: String? = await withCheckedContinuation { continuation in
-            getApp(DispatchQueue.main) { value in
-                continuation.resume(returning: value as String?)
-            }
-        }
-        // SoundCloud's iOS bundle identifier. Do not mistake Apple Music/Spotify for SoundCloud.
-        guard appID?.localizedCaseInsensitiveContains("soundcloud") == true else { return nil }
-
-        let info: NSDictionary? = await withCheckedContinuation { continuation in
-            getInfo(DispatchQueue.main) { value in
-                continuation.resume(returning: value)
-            }
-        }
-        guard let info else { return nil }
-
-        func value(_ keys: [String]) -> Any? {
-            for key in keys {
-                if let found = info[key] { return found }
-            }
+        // Different iOS releases have used different keys; accept only string identifiers.
+        let bundleID = await fetchDisplayID() ?? string(info, keys: [
+            "kMRMediaRemoteNowPlayingApplicationDisplayID",
+            "kMRMediaRemoteNowPlayingApplicationBundleIdentifier",
+            "kMRMediaRemoteNowPlayingInfoClientBundleIdentifier",
+            "clientBundleIdentifier"
+        ])
+        guard bundleID?.caseInsensitiveCompare(soundCloudBundleID) == .orderedSame else {
+            setStatus(bundleID == nil ? "MediaRemote returned metadata, but no app identifier" : "Other media app is active")
             return nil
         }
-        func string(_ keys: [String]) -> String? {
-            guard let raw = value(keys) as? String else { return nil }
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }
 
-        guard let title = string(["kMRMediaRemoteNowPlayingInfoTitle", "title"]) else { return nil }
-        let artist = string(["kMRMediaRemoteNowPlayingInfoArtist", "artist"]) ?? "SoundCloud"
-        let album = string(["kMRMediaRemoteNowPlayingInfoAlbum", "album"]) ?? ""
-        let duration = (value(["kMRMediaRemoteNowPlayingInfoDuration", "duration"]) as? NSNumber)?.doubleValue ?? 0
-        let elapsed = (value(["kMRMediaRemoteNowPlayingInfoElapsedTime", "elapsedTime"]) as? NSNumber)?.doubleValue ?? 0
-        let rate = (value(["kMRMediaRemoteNowPlayingInfoPlaybackRate", "playbackRate"]) as? NSNumber)?.doubleValue ?? 1
-        let artworkString = string(["kMRMediaRemoteNowPlayingInfoArtworkURL", "artworkURL"])
-        let artworkURL = artworkString.flatMap(URL.init(string:)).flatMap {
-            AnimatedArtworkURL.isAllowedPublicHTTPS($0) ? $0 : nil
+        guard let title = string(info, keys: ["kMRMediaRemoteNowPlayingInfoTitle", "title"]),
+              let artist = string(info, keys: ["kMRMediaRemoteNowPlayingInfoArtist", "artist"]) else {
+            setStatus("SoundCloud is active, but track metadata is unavailable")
+            return nil
         }
+        let album = string(info, keys: ["kMRMediaRemoteNowPlayingInfoAlbum", "album"]) ?? ""
+        let duration = max(0, Int((number(info, keys: ["kMRMediaRemoteNowPlayingInfoDuration", "duration"]) ?? 0) * 1000))
+        let elapsed = max(0, Int((number(info, keys: ["kMRMediaRemoteNowPlayingInfoElapsedTime", "elapsedTime"]) ?? 0) * 1000))
+        let rate = number(info, keys: ["kMRMediaRemoteNowPlayingInfoPlaybackRate", "playbackRate"]) ?? 1
+        let isPlaying = await fetchIsPlaying() ?? (rate > 0)
 
+        let artwork = await SoundCloudSource.lookupArtwork(title: title, artist: artist)
+        setStatus("SoundCloud detected via system metadata")
         return Track(
             title: title,
             artist: artist,
             album: album,
-            artworkURL: artworkURL,
+            artworkURL: artwork,
             animatedArtworkURL: nil,
-            isPlaying: rate > 0,
-            positionMs: max(0, Int(elapsed * 1000)),
-            durationMs: max(0, Int(duration * 1000)),
+            isPlaying: isPlaying,
+            positionMs: elapsed,
+            durationMs: duration,
             source: .soundcloud,
             albumArtist: artist
         )
