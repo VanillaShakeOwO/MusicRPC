@@ -1,0 +1,8 @@
+Package: com.vanillashake.layarpc
+Name: LayaRPC
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: Exports Laya's own Now Playing metadata to the MusicRPC shared App Group.
+Maintainer: VanillaShakeOwO
+Author: VanillaShakeOwO
+Section: Tweaks
