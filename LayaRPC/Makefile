@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = LayaRPC
 LayaRPC_FILES = Tweak.xm
 LayaRPC_CFLAGS = -fobjc-arc
-LayaRPC_FRAMEWORKS = Foundation UIKit MediaPlayer
-LayaRPC_PRIVATE_FRAMEWORKS = MediaRemote
+LayaRPC_FRAMEWORKS = Foundation UIKit AVFoundation MediaPlayer
+LayaRPC_PRIVATE_FRAMEWORKS = 
 
 include $(THEOS_MAKE_PATH)/tweak.mk
