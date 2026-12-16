@@ -307,7 +307,7 @@ private struct SourcesPage: View {
                 Toggle("Spotify", isOn: $settings.config.showSpotify)
                 Toggle("Laya", isOn: $settings.config.showYouTubeMusic)
             } footer: {
-                Text("Laya and SoundCloud live detection use an experimental system metadata probe. iOS may deny access; public track links are available as fallbacks.")
+                Text("Laya live detection uses the LayaRPC App Group bridge when injected into Laya. Both apps must be signed with the same App Group entitlement; the experimental system probe remains a fallback.")
             }
 
             if settings.config.showSpotify {
@@ -375,7 +375,7 @@ private struct SourcesPage: View {
                     }
                 }
             } header: { Text("Laya") } footer: {
-                Text("Live detection is experimental and may be blocked by iOS. Laya live detection uses its iOS media-session bundle identifier. Link import retrieves public video metadata and artwork; album information is matched from Apple's catalog when available. Laya remains the small Discord badge, with track artwork as the large image and your existing presence formatting preserved.")
+                Text("Live detection uses the LayaRPC bridge when its dylib is injected into Laya and both apps have the shared App Group entitlement. Without the bridge, the app falls back to the experimental system probe. Link import retrieves public video metadata and artwork; album information is matched from Apple's catalog when available. Laya remains the small Discord badge, with track artwork as the large image and your existing presence formatting preserved.")
             }
         }
         .kawaiiForm()

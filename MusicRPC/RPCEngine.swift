@@ -147,10 +147,17 @@ final class RPCEngine: ObservableObject {
         soundCloudDetectionStatus = SoundCloudMetadataProbe.status
         let youtubeMusicLive: Track?
         if c.showYouTubeMusic {
-            youtubeMusicLive = await SoundCloudMetadataProbe.current(
-                for: .youtubeMusic, bundleID: YouTubeMusicSource.bundleIdentifier, displayName: "Laya"
-            )
-            youtubeMusicDetectionStatus = SoundCloudMetadataProbe.status
+            // Preferred path: LayaRPC exports Laya's own Now Playing data through the shared App Group.
+            // MediaRemote remains a best-effort fallback for builds where the bridge is not injected.
+            if let sharedLaya = await LayaAppGroupSource.current() {
+                youtubeMusicLive = sharedLaya
+                youtubeMusicDetectionStatus = "Connected to Laya via App Group"
+            } else {
+                youtubeMusicLive = await SoundCloudMetadataProbe.current(
+                    for: .youtubeMusic, bundleID: YouTubeMusicSource.bundleIdentifier, displayName: "Laya"
+                )
+                youtubeMusicDetectionStatus = SoundCloudMetadataProbe.status
+            }
         } else { youtubeMusicLive = nil }
         if c.showAppleMusic { apple = await AppleMusicSource.current() }
         if apple?.isPlaying != true, soundCloudLive?.isPlaying != true, youtubeMusicLive?.isPlaying != true, c.showSpotify { spotifyTrack = await pollSpotify(c) }
