@@ -488,7 +488,7 @@ final class LyricsSession: ObservableObject {
         case .appleMusic:
             let p = MPMusicPlayerController.systemMusicPlayer.currentPlaybackTime
             return p.isFinite ? p : 0
-        case .spotify, .soundcloud:
+        case .spotify, .soundcloud, .youtubeMusic:
             let base = Double(t.positionMs) / 1000
             return t.isPlaying ? base + Date().timeIntervalSince(fetchedAt) : base
         }

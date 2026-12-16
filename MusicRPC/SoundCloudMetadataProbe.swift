@@ -8,7 +8,7 @@ import Darwin
 enum SoundCloudMetadataProbe {
     private static let soundCloudBundleID = "com.soundcloud.TouchApp"
     private static let frameworkPath = "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote"
-    private static let callbackQueue = DispatchQueue(label: "musicrpc.soundcloud.mediaremote.callback")
+    private static let callbackQueue = DispatchQueue(label: "musicrpc.mediaremote.callback")
     private static let stateLock = NSLock()
     private static var cachedHandle: UnsafeMutableRawPointer?
     private static var attemptedLoad = false
@@ -145,6 +145,10 @@ enum SoundCloudMetadataProbe {
     }
 
     static func current() async -> Track? {
+        await current(for: .soundcloud, bundleID: soundCloudBundleID, displayName: "SoundCloud")
+    }
+
+    static func current(for source: MusicSource, bundleID expectedBundleID: String, displayName: String) async -> Track? {
         guard let info = await fetchInfo() else {
             if status == "MediaRemote unavailable on this iOS build" { return nil }
             setStatus("No response from MediaRemote (access may be restricted)")
@@ -158,14 +162,14 @@ enum SoundCloudMetadataProbe {
             "kMRMediaRemoteNowPlayingInfoClientBundleIdentifier",
             "clientBundleIdentifier"
         ])
-        guard bundleID?.caseInsensitiveCompare(soundCloudBundleID) == .orderedSame else {
+        guard bundleID?.caseInsensitiveCompare(expectedBundleID) == .orderedSame else {
             setStatus(bundleID == nil ? "MediaRemote returned metadata, but no app identifier" : "Other media app is active")
             return nil
         }
 
         guard let title = string(info, keys: ["kMRMediaRemoteNowPlayingInfoTitle", "title"]),
               let artist = string(info, keys: ["kMRMediaRemoteNowPlayingInfoArtist", "artist"]) else {
-            setStatus("SoundCloud is active, but track metadata is unavailable")
+            setStatus("\(displayName) is active, but track metadata is unavailable")
             return nil
         }
         let album = string(info, keys: ["kMRMediaRemoteNowPlayingInfoAlbum", "album"]) ?? ""
@@ -174,8 +178,14 @@ enum SoundCloudMetadataProbe {
         let rate = number(info, keys: ["kMRMediaRemoteNowPlayingInfoPlaybackRate", "playbackRate"]) ?? 1
         let isPlaying = await fetchIsPlaying() ?? (rate > 0)
 
-        let artwork = await SoundCloudSource.lookupArtwork(title: title, artist: artist)
-        setStatus("SoundCloud detected via system metadata")
+        let artwork: URL?
+        switch source {
+        case .youtubeMusic:
+            artwork = await YouTubeMusicSource.lookupArtwork(title: title, artist: artist)
+        default:
+            artwork = await SoundCloudSource.lookupArtwork(title: title, artist: artist)
+        }
+        setStatus("\(displayName) detected via system metadata")
         return Track(
             title: title,
             artist: artist,
@@ -185,7 +195,7 @@ enum SoundCloudMetadataProbe {
             isPlaying: isPlaying,
             positionMs: elapsed,
             durationMs: duration,
-            source: .soundcloud,
+            source: source,
             albumArtist: artist
         )
     }

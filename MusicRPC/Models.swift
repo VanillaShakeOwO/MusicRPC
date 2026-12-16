@@ -32,6 +32,7 @@ struct RPCConfig: Codable {
     var enabled: Bool = true
     var showAppleMusic: Bool = true
     var showSpotify: Bool = false
+    var showYouTubeMusic: Bool = true
     var spotifyClientID: String = AppDefaults.spotifyClientID
     var applicationID: String = ""
     var status: String = "online"
@@ -95,7 +96,7 @@ struct RPCConfig: Codable {
     // Every key is optional when decoding, so settings saved by older versions of the app
     // (which don't have the newer keys) keep loading instead of resetting to defaults.
     enum CodingKeys: String, CodingKey {
-        case enabled, showAppleMusic, showSpotify, spotifyClientID, applicationID, status
+        case enabled, showAppleMusic, showSpotify, showYouTubeMusic, spotifyClientID, applicationID, status
         case activityType, transitionStyle, customBadgeEnabled, customBadgeURL, customBadgeText
         case activityName, details, state, largeText, idleText
         case showArtwork, showTimestamps, showSmallBadge, smallBadgeText, appleMusicAssetKey, spotifyAssetKey
@@ -111,6 +112,7 @@ struct RPCConfig: Codable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
         showAppleMusic = try c.decodeIfPresent(Bool.self, forKey: .showAppleMusic) ?? d.showAppleMusic
         showSpotify = try c.decodeIfPresent(Bool.self, forKey: .showSpotify) ?? d.showSpotify
+        showYouTubeMusic = try c.decodeIfPresent(Bool.self, forKey: .showYouTubeMusic) ?? d.showYouTubeMusic
         spotifyClientID = AppDefaults.spotifyClientID   // fixed; any stored value is ignored
         applicationID = try c.decodeIfPresent(String.self, forKey: .applicationID) ?? d.applicationID
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? d.status
@@ -164,6 +166,7 @@ enum MusicSource: String, Codable {
     case appleMusic = "Apple Music"
     case spotify = "Spotify"
     case soundcloud = "SoundCloud"
+    case youtubeMusic = "YouTube Music"
 }
 
 struct Track: Identifiable, Equatable {

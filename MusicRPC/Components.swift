@@ -95,7 +95,7 @@ struct StickerArtwork: View {
         .overlay(alignment: .bottomTrailing) {
             HStack(spacing: 5) {
                 if featureStore.preferences.showSourceBadge, let sourceLabel {
-                    Text(sourceLabel == "Spotify" ? "SPOTIFY" : "APPLE MUSIC")
+                    Text(sourceLabel == "Spotify" ? "SPOTIFY" : (sourceLabel == "YouTube Music" || sourceLabel == "Laya" ? "LAYA" : (sourceLabel == "SoundCloud" ? "SOUNDCLOUD" : "APPLE MUSIC")))
                         .font(.system(size: 8, weight: .heavy, design: .rounded))
                         .padding(.horizontal, 7).padding(.vertical, 5)
                         .background(Color.white, in: Capsule())

@@ -288,6 +288,7 @@ private struct SourcesPage: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var engine: RPCEngine
     @State private var soundCloudLink = ""
+    @State private var youtubeMusicLink = ""
 
     var body: some View {
         Form {
@@ -304,8 +305,9 @@ private struct SourcesPage: View {
                         }
                     }
                 Toggle("Spotify", isOn: $settings.config.showSpotify)
+                Toggle("Laya", isOn: $settings.config.showYouTubeMusic)
             } footer: {
-                Text("SoundCloud detection uses an experimental, time-limited system metadata probe. iOS may deny access; manual public-track import remains available as a fallback.")
+                Text("Laya and SoundCloud live detection use an experimental system metadata probe. iOS may deny access; public track links are available as fallbacks.")
             }
 
             if settings.config.showSpotify {
@@ -344,6 +346,36 @@ private struct SourcesPage: View {
                 }
             } header: { Text("SoundCloud") } footer: {
                 Text("Live detection is experimental and may be blocked by iOS entitlement checks. If unavailable, paste a public track link. The SoundCloud logo remains the small Discord badge; track artwork remains the large image and your existing presence formatting is preserved.")
+            }
+
+            Section {
+                HStack {
+                    Text("Live detection")
+                    Spacer()
+                    Text(engine.youtubeMusicDetectionStatus)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                }
+                TextField("Paste a Laya / YouTube Music track URL", text: $youtubeMusicLink)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                Button { Task { await engine.importYouTubeMusicLink(youtubeMusicLink) } } label: {
+                    Label("Import Track Link", systemImage: "play.rectangle.fill")
+                }
+                .disabled(youtubeMusicLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if !engine.youtubeMusicImportStatus.isEmpty {
+                    Text(engine.youtubeMusicImportStatus).font(.footnote).foregroundStyle(.secondary)
+                }
+                if engine.importedYouTubeMusicTrack != nil {
+                    Button("Clear Laya Import", role: .destructive) {
+                        engine.clearYouTubeMusicImport()
+                        youtubeMusicLink = ""
+                    }
+                }
+            } header: { Text("Laya") } footer: {
+                Text("Live detection is experimental and may be blocked by iOS. Laya live detection uses its iOS media-session bundle identifier. Link import retrieves public video metadata and artwork; album information is matched from Apple's catalog when available. Laya remains the small Discord badge, with track artwork as the large image and your existing presence formatting preserved.")
             }
         }
         .kawaiiForm()

@@ -12,6 +12,9 @@ final class RPCEngine: ObservableObject {
     @Published var coverURL: URL?
     @Published var spotifyStatus = ""
     @Published var soundCloudImportStatus = ""
+    @Published var youtubeMusicImportStatus = ""
+    @Published private(set) var youtubeMusicDetectionStatus = "Waiting for RPC to start"
+    @Published private(set) var importedYouTubeMusicTrack: Track?
     @Published private(set) var soundCloudDetectionStatus = "Waiting for RPC to start"
     @Published private(set) var importedSoundCloudTrack: Track?
 
@@ -87,6 +90,26 @@ final class RPCEngine: ObservableObject {
         }
     }
 
+    func importYouTubeMusicLink(_ value: String) async {
+        youtubeMusicImportStatus = "Resolving Laya track link…"
+        do {
+            let track = try await YouTubeMusicSource.resolve(sharedURL: value)
+            importedYouTubeMusicTrack = track
+            currentTrack = track
+            coverURL = track.artworkURL
+            youtubeMusicImportStatus = "Imported: \(track.title). Clear this import when you stop listening."
+            lastSignature = nil
+        } catch {
+            youtubeMusicImportStatus = error.localizedDescription
+        }
+    }
+
+    func clearYouTubeMusicImport() {
+        importedYouTubeMusicTrack = nil
+        youtubeMusicImportStatus = "Laya import cleared."
+        lastSignature = nil
+    }
+
     func clearSoundCloudImport() {
         importedSoundCloudTrack = nil
         soundCloudImportStatus = "SoundCloud link cleared."
@@ -122,12 +145,23 @@ final class RPCEngine: ObservableObject {
         // simply falls back to the existing sources and never blocks the RPC loop.
         let soundCloudLive = await SoundCloudMetadataProbe.current()
         soundCloudDetectionStatus = SoundCloudMetadataProbe.status
+        let youtubeMusicLive: Track?
+        if c.showYouTubeMusic {
+            youtubeMusicLive = await SoundCloudMetadataProbe.current(
+                for: .youtubeMusic, bundleID: YouTubeMusicSource.bundleIdentifier, displayName: "Laya"
+            )
+            youtubeMusicDetectionStatus = SoundCloudMetadataProbe.status
+        } else { youtubeMusicLive = nil }
         if c.showAppleMusic { apple = await AppleMusicSource.current() }
-        if apple?.isPlaying != true, soundCloudLive?.isPlaying != true, c.showSpotify { spotifyTrack = await pollSpotify(c) }
+        if apple?.isPlaying != true, soundCloudLive?.isPlaying != true, youtubeMusicLive?.isPlaying != true, c.showSpotify { spotifyTrack = await pollSpotify(c) }
 
         var found: Track?
         if let sharedSoundCloud = importedSoundCloudTrack {
             found = sharedSoundCloud
+        } else if c.showYouTubeMusic, let importedYouTube = importedYouTubeMusicTrack {
+            found = importedYouTube
+        } else if let liveYouTube = youtubeMusicLive {
+            found = liveYouTube
         } else if let liveSoundCloud = soundCloudLive {
             found = liveSoundCloud
         } else if let a = apple, a.isPlaying {
@@ -200,13 +234,13 @@ final class RPCEngine: ObservableObject {
         var smallKey: String?
         var resolvedSmallText = c.showSmallBadge ? format(c.smallBadgeText, track) : nil
         var badgeRetry = false
-        if large.key != nil, track.source != .soundcloud, c.customBadgeEnabled,
+        if large.key != nil, track.source != .soundcloud && track.source != .youtubeMusic, c.customBadgeEnabled,
            let badgeURL = URL(string: c.customBadgeURL), AnimatedArtworkURL.isAllowedPublicHTTPS(badgeURL),
            !c.applicationID.isEmpty {
             smallKey = await externalAsset(badgeURL, appID: c.applicationID)
             resolvedSmallText = format(c.customBadgeText, track)
         }
-        if (c.showSmallBadge || track.source == .soundcloud), large.key != nil, smallKey == nil {
+        if (c.showSmallBadge || track.source == .soundcloud || track.source == .youtubeMusic), large.key != nil, smallKey == nil {
             switch track.source {
             case .appleMusic:
                 if !c.applicationID.isEmpty, let appIconURL = await AppleMusicSource.appIconURL() {
@@ -218,6 +252,12 @@ final class RPCEngine: ObservableObject {
                     smallKey = await externalAsset(iconURL, appID: c.applicationID)
                 }
                 if smallKey == nil, !c.spotifyAssetKey.isEmpty { smallKey = c.spotifyAssetKey }
+            case .youtubeMusic:
+                if !c.applicationID.isEmpty, let iconURL = await YouTubeMusicSource.appIconURL() {
+                    smallKey = await externalAsset(iconURL, appID: c.applicationID)
+                }
+                badgeRetry = smallKey == nil
+                resolvedSmallText = "Laya"
             case .soundcloud:
                 if !c.applicationID.isEmpty {
                     if let iconURL = await SoundCloudSource.appIconURL() {
