@@ -51,7 +51,7 @@ static void laya_setNowPlayingInfo(id self, SEL _cmd, NSDictionary *info) {
     @autoreleasepool {
         // Only load in Laya. This is an additional guard against accidental injection elsewhere.
         NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
-        if (![bundle isEqualToString:@"com.music.laya"]) return;
+        if (![bundle isEqualToString:@"com.music.laya.38594F6UG8"]) return;
         Class cls = MPNowPlayingInfoCenter.class;
         SEL original = @selector(setNowPlayingInfo:);
         Method method = class_getInstanceMethod(cls, original);
