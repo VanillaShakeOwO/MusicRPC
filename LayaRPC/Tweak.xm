@@ -57,6 +57,6 @@ static void laya_setNowPlayingInfo(id self, SEL _cmd, NSDictionary *info) {
         Method method = class_getInstanceMethod(cls, original);
         if (!method) return;
         IMP replacement = (IMP)laya_setNowPlayingInfo;
-        orig_setNowPlayingInfo = (void *)method_setImplementation(method, replacement);
+        orig_setNowPlayingInfo = (void (*)(id, SEL, NSDictionary *))method_setImplementation(method, (IMP)replacement);
     }
 }
