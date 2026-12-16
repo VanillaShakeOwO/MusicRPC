@@ -1,0 +1,41 @@
+name: Build LayaRPC
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'LayaRPC/**'
+      - '.github/workflows/laya-rpc.yml'
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Theos and iOS SDKs
+        uses: beerpiss/theos-action@v1
+        with:
+          cache: true
+
+      - name: Build LayaRPC
+        working-directory: LayaRPC
+        run: |
+          set -euo pipefail
+          echo "THEOS=$THEOS"
+          test -d "$THEOS"
+          test -d "$THEOS/sdks"
+          ls -la "$THEOS/sdks"
+          make package FINALPACKAGE=1
+          find .theos packages -type f -name 'LayaRPC.dylib' -exec cp {} ./LayaRPC.dylib \; 2>/dev/null || true
+          test -s ./LayaRPC.dylib
+
+      - name: Upload LayaRPC build
+        uses: actions/upload-artifact@v4
+        with:
+          name: LayaRPC-iOS-build
+          path: |
+            LayaRPC/LayaRPC.dylib
+            LayaRPC/packages/*.deb
+          if-no-files-found: error
